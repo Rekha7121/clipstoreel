@@ -1,0 +1,72 @@
+[
+  {
+    "id": "4db575c5-9166-4ba4-ac65-dd466ee2551b",
+    "title": "third",
+    "description": "testing this third time",
+    "hashtags": "#supabase",
+    "platforms": [
+      "YouTube",
+      "Instagram"
+    ],
+    "videoName": "01_bengal_tiger (1).mp4",
+    "videoUrl": "/uploads/1795866016815-3306a9bd-11fc-4142-a5e0-2617fdea9fbf.mp4",
+    "thumbnailName": "intelera-logo.png",
+    "thumbnailUrl": "/uploads/1795866016840-3eae65c1-9d94-4594-9ddc-d76b72d3ff45.png",
+    "scheduledAt": "2026-11-28T18:10",
+    "status": "Scheduled",
+    "createdAt": "2026-11-28T11:40:16.843Z"
+  },
+  {
+    "id": "95b1437a-a37d-4451-a2d8-9ce6aba0c877",
+    "title": "supabase",
+    "description": "this is my thest video for supabase",
+    "hashtags": "#supabase",
+    "platforms": [
+      "YouTube",
+      "Instagram"
+    ],
+    "videoName": "gemini_generated_video_43d2e5bf.mp4",
+    "videoUrl": "/uploads/1795858473286-adf33848-4b66-4e34-bf4c-5c64997d87e1.mp4",
+    "thumbnailName": "InteleraLogo.png",
+    "thumbnailUrl": "/uploads/1795858473319-1f6689ec-e52e-418c-8967-001b338e1c31.png",
+    "scheduledAt": "2026-11-28T15:30",
+    "status": "Scheduled",
+    "createdAt": "2026-11-28T09:34:33.322Z"
+  },
+  {
+    "id": "2cf89d40-35c8-4952-92a8-c03fcec4a400",
+    "title": "second video",
+    "description": "this is my second video testing",
+    "hashtags": "#second#video",
+    "platforms": [
+      "YouTube",
+      "Instagram"
+    ],
+    "videoName": "60_snail.mp4",
+    "videoUrl": "/uploads/1795856115959-06a5e811-68a6-4c6d-8f5c-0b89db8a5336.mp4",
+    "thumbnailName": "frame.jpg",
+    "thumbnailUrl": "/uploads/1795856115984-8b847fd0-cb09-4a46-b1c0-750d02afef34.jpg",
+    "scheduledAt": "2026-11-28T15:30",
+    "status": "Scheduled",
+    "createdAt": "2026-11-28T08:55:15.991Z"
+  },
+  {
+    "id": "17768d1d-e646-4f99-8d4e-3a995c8aaf44",
+    "title": "first video",
+    "description": "this is my first video",
+    "hashtags": "#first#video",
+    "platforms": [
+      "YouTube",
+      "Instagram",
+      "Facebook",
+      "LinkedIn"
+    ],
+    "videoName": "01_bengal_tiger (1).mp4",
+    "videoUrl": "/uploads/1795855953497-83cfcc68-5256-49a2-93b8-3eb49d5e1acc.mp4",
+    "thumbnailName": "frame.jpg",
+    "thumbnailUrl": "/uploads/1795855953525-74899210-2b9f-475e-bd6b-7af79e347c91.jpg",
+    "scheduledAt": null,
+    "status": "Draft",
+    "createdAt": "2026-11-28T08:52:33.532Z"
+  }
+]
