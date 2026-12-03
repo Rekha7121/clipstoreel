@@ -1,5 +1,22 @@
 [
   {
+    "id": "a0012e05-1072-49c2-b2a3-4a3290e88dda",
+    "title": "test",
+    "description": "this is for testing",
+    "hashtags": "#test",
+    "platforms": [
+      "YouTube",
+      "Instagram"
+    ],
+    "videoName": "60_snail.mp4",
+    "videoUrl": "/uploads/1796040645251-a83899b3-89db-41b2-9509-149854a1f5c4.mp4",
+    "thumbnailName": "InteleraLogo.png",
+    "thumbnailUrl": "/uploads/1796040645277-a7225207-6fcb-441a-bd39-eec53a9476f1.png",
+    "scheduledAt": "2026-11-30T17:45",
+    "status": "Scheduled",
+    "createdAt": "2026-11-30T12:10:45.282Z"
+  },
+  {
     "id": "4db575c5-9166-4ba4-ac65-dd466ee2551b",
     "title": "third",
     "description": "testing this third time",

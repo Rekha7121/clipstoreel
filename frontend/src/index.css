@@ -1115,8 +1115,8 @@ button {
   justify-content: center;
   align-items: center;
   gap: 10px;
-  opacity: 0.65;
-  cursor: not-allowed;
+  opacity: 1;
+  cursor: pointer;
 }
 
 .oauth-note {
@@ -1134,5 +1134,221 @@ button {
   .social-modal-header,
   .social-modal-body {
     padding: 17px;
+  }
+}
+
+/* =====================================
+   CLIPSTOREEL AUTHENTICATION DESIGN
+===================================== */
+
+.auth-page {
+  min-height: 100vh;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 30px 20px;
+  background:
+    radial-gradient(circle at 15% 20%, rgba(99, 102, 241, 0.18), transparent 35%),
+    radial-gradient(circle at 85% 80%, rgba(139, 92, 246, 0.16), transparent 35%),
+    #0b1020;
+  font-family: Inter, Arial, sans-serif;
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 440px;
+  padding: 42px;
+  border-radius: 20px;
+  background: #ffffff;
+  box-shadow: 0 25px 80px rgba(0, 0, 0, 0.3);
+  animation: authFadeIn 0.5s ease;
+}
+
+/* BRAND */
+
+.auth-brand {
+  text-align: center;
+  margin-bottom: 35px;
+}
+
+.auth-brand h1 {
+  font-size: 30px;
+  font-weight: 800;
+  letter-spacing: -1px;
+  color: #5145e5;
+  margin: 0 0 8px;
+}
+
+.auth-brand p {
+  font-size: 13px;
+  color: #8790a5;
+  margin: 0;
+}
+
+/* HEADING */
+
+.auth-heading {
+  margin-bottom: 28px;
+  text-align: center;
+}
+
+.auth-heading h2 {
+  color: #182033;
+  font-size: 25px;
+  font-weight: 750;
+  margin: 0 0 10px;
+}
+
+.auth-heading p {
+  color: #7b8497;
+  font-size: 14px;
+  line-height: 1.6;
+  margin: 0;
+}
+
+/* FORM */
+
+.auth-card form {
+  display: flex;
+  flex-direction: column;
+}
+
+.auth-card label {
+  color: #30394d;
+  font-size: 13px;
+  font-weight: 650;
+  margin-bottom: 9px;
+}
+
+.auth-card input {
+  width: 100%;
+  height: 49px;
+  padding: 0 15px;
+  margin-bottom: 22px;
+  border: 1px solid #dfe3ed;
+  border-radius: 10px;
+  background: #f9faff;
+  color: #182033;
+  font-size: 14px;
+  outline: none;
+  transition: all 0.2s ease;
+  box-sizing: border-box;
+}
+
+.auth-card input::placeholder {
+  color: #a3aabd;
+}
+
+.auth-card input:focus {
+  border-color: #6658ed;
+  background: #ffffff;
+  box-shadow: 0 0 0 4px rgba(102, 88, 237, 0.12);
+}
+
+/* SUBMIT BUTTON */
+
+.auth-card form > button {
+  height: 50px;
+  border: none;
+  border-radius: 10px;
+  margin-top: 5px;
+  background: linear-gradient(135deg, #6257ed, #8055e9);
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.25s ease;
+}
+
+.auth-card form > button:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 9px 22px rgba(98, 87, 237, 0.3);
+}
+
+.auth-card form > button:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+/* LOGIN / SIGNUP SWITCH */
+
+.auth-switch {
+  margin-top: 27px;
+  text-align: center;
+  color: #7b8497;
+  font-size: 13px;
+}
+
+.auth-switch button {
+  border: none;
+  background: transparent;
+  color: #6257ed;
+  font-size: 13px;
+  font-weight: 700;
+  margin-left: 5px;
+  cursor: pointer;
+}
+
+.auth-switch button:hover {
+  color: #4338ca;
+  text-decoration: underline;
+}
+
+/* ALERT MESSAGES */
+
+.auth-error,
+.auth-success {
+  padding: 12px 14px;
+  border-radius: 9px;
+  margin-bottom: 20px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.auth-error {
+  color: #b42318;
+  background: #fef3f2;
+  border: 1px solid #fecdca;
+}
+
+.auth-success {
+  color: #087443;
+  background: #ecfdf3;
+  border: 1px solid #abefc6;
+}
+
+/* ANIMATION */
+
+@keyframes authFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(15px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* RESPONSIVE DESIGN */
+
+@media (max-width: 480px) {
+  .auth-page {
+    padding: 18px;
+  }
+
+  .auth-card {
+    padding: 30px 22px;
+    border-radius: 16px;
+  }
+
+  .auth-brand h1 {
+    font-size: 27px;
+  }
+
+  .auth-heading h2 {
+    font-size: 22px;
   }
 }

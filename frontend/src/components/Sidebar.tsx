@@ -1,4 +1,3 @@
-
 import {
   LayoutDashboard,
   PlusCircle,
@@ -7,29 +6,36 @@ import {
   CheckCircle,
   Share2,
   Settings,
-  Clapperboard
+  Clapperboard,
+  LogOut
 } from "lucide-react";
 
 interface Props {
   activePage: string;
   setActivePage: (page: string) => void;
+  userEmail?: string;
+  onLogout?: () => void;
 }
 
 const menu = [
-  { name: "Dashboard", icon: LayoutDashboard },
+  { name: "Social Accounts", icon: Share2 },
   { name: "Create Post", icon: PlusCircle },
+  { name: "Dashboard", icon: LayoutDashboard },
   { name: "All Videos", icon: Video },
   { name: "Content Calendar", icon: CalendarDays },
   { name: "Scheduled Posts", icon: CalendarDays },
   { name: "Published Posts", icon: CheckCircle },
-  { name: "Social Accounts", icon: Share2 },
   { name: "Settings", icon: Settings }
 ];
 
 export default function Sidebar({
   activePage,
-  setActivePage
+  setActivePage,
+  userEmail,
+  onLogout
 }: Props) {
+  const initials = userEmail ? userEmail.slice(0, 2).toUpperCase() : "CS";
+
   return (
     <aside className="sidebar">
       <div className="brand">
@@ -45,15 +51,12 @@ export default function Sidebar({
       <p className="menu-label">WORKSPACE</p>
 
       <nav>
-        {menu.map(item => {
+        {menu.map((item) => {
           const Icon = item.icon;
-
           return (
             <button
               key={item.name}
-              className={`nav-item ${
-                activePage === item.name ? "active" : ""
-              }`}
+              className={`nav-item ${activePage === item.name ? "active" : ""}`}
               onClick={() => setActivePage(item.name)}
             >
               <Icon size={19} />
@@ -65,12 +68,25 @@ export default function Sidebar({
 
       <div className="sidebar-bottom">
         <div className="profile">
-          <div className="avatar">CS</div>
-          <div>
-            <strong>Content Manager</strong>
-            <span>Workspace</span>
+          <div className="avatar">{initials}</div>
+          <div style={{ overflow: "hidden" }}>
+            <strong style={{ display: "block", fontSize: "12px", textOverflow: "ellipsis", overflow: "hidden" }}>
+              {userEmail || "Account"}
+            </strong>
+            <span>Logged In</span>
           </div>
         </div>
+
+        {onLogout && (
+          <button
+            className="secondary-button"
+            onClick={onLogout}
+            style={{ width: "100%", marginTop: "12px" }}
+          >
+            <LogOut size={15} />
+            Log Out
+          </button>
+        )}
       </div>
     </aside>
   );

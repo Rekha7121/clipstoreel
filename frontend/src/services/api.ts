@@ -1,8 +1,21 @@
-
 import type { ContentPost } from "../types/content";
 import { supabase } from "../lib/supabase";
 
+// Base API path (proxied to the Express backend in dev / served under /api in prod)
 const API_URL = "/api";
+
+// ==========================================
+// RESPONSE TYPES
+// ==========================================
+
+export interface PublishResponse {
+  success: boolean;
+  message: string;
+  results?: {
+    youtube?: { videoId: string; url: string };
+    instagram?: { mediaId: string };
+  };
+}
 
 interface PostsResponse {
   success: boolean;
@@ -22,6 +35,33 @@ interface AuthCheckResponse {
   userId: string;
 }
 
+export interface SocialAccount {
+  id: string;
+  platform: string;
+  account_id: string | null;
+  account_name: string | null;
+  account_email: string | null;
+  connected: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+interface SocialAccountsResponse {
+  success: boolean;
+  accounts: SocialAccount[];
+}
+
+interface SocialConnectResponse {
+  success: boolean;
+  authUrl?: string;
+  message?: string;
+}
+
+// ==========================================
+// SHARED HELPERS
+// ==========================================
+
+// Extract a readable error message from a failed backend response
 async function getErrorMessage(response: Response) {
   try {
     const data = await response.json();
@@ -31,7 +71,8 @@ async function getErrorMessage(response: Response) {
   }
 }
 
-async function getAuthHeaders(): Promise<HeadersInit> {
+// Retrieve the active Supabase JWT (refreshing if needed) and return Bearer auth headers
+async function getAuthHeaders(): Promise<Record<string, string>> {
   let { data, error } = await supabase.auth.getSession();
 
   if (error) {
@@ -55,7 +96,11 @@ async function getAuthHeaders(): Promise<HeadersInit> {
   };
 }
 
-// Temporary test: verify the current anonymous user with the backend
+// ==========================================
+// AUTH & POSTS API
+// ==========================================
+
+// Verify the current Supabase user session against the backend
 export async function checkBackendAuth(): Promise<AuthCheckResponse> {
   const headers = await getAuthHeaders();
 
@@ -70,6 +115,7 @@ export async function checkBackendAuth(): Promise<AuthCheckResponse> {
   return response.json();
 }
 
+// Fetch all video posts belonging to the logged-in user
 export async function getPosts(): Promise<ContentPost[]> {
   const headers = await getAuthHeaders();
 
@@ -82,13 +128,11 @@ export async function getPosts(): Promise<ContentPost[]> {
   }
 
   const data: PostsResponse = await response.json();
-
   return data.posts;
 }
 
-export async function createPost(
-  formData: FormData
-): Promise<ContentPost> {
+// Create a new post with video/thumbnail FormData
+export async function createPost(formData: FormData): Promise<ContentPost> {
   const headers = await getAuthHeaders();
 
   const response = await fetch(`${API_URL}/posts`, {
@@ -102,47 +146,56 @@ export async function createPost(
   }
 
   const data: CreateResponse = await response.json();
-
   return data.post;
 }
 
+// Delete a saved post by ID
 export async function deletePost(id: string): Promise<void> {
   const headers = await getAuthHeaders();
 
-  const response = await fetch(
-    `${API_URL}/posts/${encodeURIComponent(id)}`,
-    {
-      method: "DELETE",
-      headers
-    }
-  );
+  const response = await fetch(`${API_URL}/posts/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    headers
+  });
 
   if (!response.ok) {
     throw new Error(await getErrorMessage(response));
   }
 }
 
-export interface SocialAccount {
-  id: string;
-  platform: string;
-  account_id: string | null;
-  account_name: string | null;
-  account_email: string | null;
-  connected: boolean;
-  created_at: string;
-  updated_at: string;
+// Publish a saved post to the selected platforms (YouTube and/or Instagram)
+export async function publishPost(
+  postId: string,
+  platforms: string[]
+): Promise<PublishResponse> {
+  const headers = await getAuthHeaders();
+
+  const response = await fetch(
+    `${API_URL}/posts/${encodeURIComponent(postId)}/publish`,
+    {
+      method: "POST",
+      headers: {
+        ...headers,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ platforms })
+    }
+  );
+
+  const data = await response.json();
+
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || "Unable to publish video.");
+  }
+
+  return data;
 }
 
-interface SocialAccountsResponse {
-  success: boolean;
-  accounts: SocialAccount[];
-}
+// ==========================================
+// SOCIAL ACCOUNTS API (YOUTUBE & INSTAGRAM)
+// ==========================================
 
-interface YouTubeConnectResponse {
-  success: boolean;
-  authUrl: string;
-}
-
+// Fetch the logged-in user's connected YouTube and Instagram accounts
 export async function getSocialAccounts(): Promise<SocialAccount[]> {
   const headers = await getAuthHeaders();
 
@@ -160,52 +213,71 @@ export async function getSocialAccounts(): Promise<SocialAccount[]> {
   return data.accounts || [];
 }
 
-export async function connectYouTube(): Promise<void> {
+// Start YouTube OAuth flow ("quick" = standard Google login, "credentials" = force account/password prompt)
+export async function connectYouTube(
+  mode: "quick" | "credentials" = "quick",
+  email = ""
+) {
   const headers = await getAuthHeaders();
 
   const response = await fetch(`${API_URL}/social/youtube/connect`, {
     method: "POST",
-    headers
+    headers: {
+      ...headers,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ mode, email })
   });
 
-  const data: YouTubeConnectResponse = await response.json();
-
-  if (!response.ok || !data.success || !data.authUrl) {
-    throw new Error("Unable to start YouTube connection.");
+  const data: SocialConnectResponse = await response.json();
+  if (!response.ok || !data.authUrl) {
+    throw new Error(data.message || "Unable to start YouTube connection.");
   }
 
-  window.location.assign(data.authUrl);
+  window.location.href = data.authUrl;
 }
 
-export async function disconnectYouTube(): Promise<void> {
-  const headers = await getAuthHeaders();
-
+// Disconnect the user's YouTube account from ClipStoreel
+export async function disconnectYouTube() {
   const response = await fetch(`${API_URL}/social/youtube/disconnect`, {
     method: "DELETE",
-    headers
-  });
-
-  const data = await response.json();
-
-  if (!response.ok || !data.success) {
-    throw new Error(data.message || "Unable to disconnect YouTube.");
-  }
-}
-export async function connectInstagram() {
-  const response = await fetch(`${API_URL}/social/instagram/connect`, {
-    method: "POST",
     headers: await getAuthHeaders()
   });
 
   const data = await response.json();
 
   if (!response.ok) {
-    throw new Error(data.message || "Unable to connect Instagram");
+    throw new Error(data.message || "Unable to disconnect YouTube.");
   }
 
-  window.location.assign(data.authUrl);
+  return data;
 }
 
+// Start Instagram Unified Login OAuth flow ("quick" = standard login, "credentials" = force re-authentication)
+export async function connectInstagram(
+  mode: "quick" | "credentials" = "quick"
+) {
+  const headers = await getAuthHeaders();
+
+  const response = await fetch(`${API_URL}/social/instagram/connect`, {
+    method: "POST",
+    headers: {
+      ...headers,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ mode })
+  });
+
+  const data: SocialConnectResponse = await response.json();
+
+  if (!response.ok || !data.authUrl) {
+    throw new Error(data.message || "Unable to start Instagram connection.");
+  }
+
+  window.location.href = data.authUrl;
+}
+
+// Disconnect the user's Instagram account from ClipStoreel
 export async function disconnectInstagram() {
   const response = await fetch(`${API_URL}/social/instagram/disconnect`, {
     method: "DELETE",
@@ -215,7 +287,7 @@ export async function disconnectInstagram() {
   const data = await response.json();
 
   if (!response.ok) {
-    throw new Error(data.message || "Unable to disconnect Instagram");
+    throw new Error(data.message || "Unable to disconnect Instagram.");
   }
 
   return data;

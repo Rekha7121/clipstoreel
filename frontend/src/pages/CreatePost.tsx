@@ -1,33 +1,160 @@
-
-import { useState } from "react";
-import { ArrowLeft, Save, CalendarClock } from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  ArrowLeft,
+  UploadCloud,
+  Youtube,
+  Instagram,
+  CheckCircle,
+  ExternalLink,
+  Loader2,
+  Clock
+} from "lucide-react";
 
 import VideoUploader from "../components/VideoUploader";
 import ThumbnailUploader from "../components/ThumbnailUploader";
-import PlatformSelector from "../components/PlatformSelector";
-import SchedulePicker from "../components/SchedulePicker";
 import VideoPreview from "../components/VideoPreview";
 
-import type { Platform } from "../types/content";
+import {
+  createPost,
+  publishPost,
+  getSocialAccounts,
+  connectYouTube,
+  connectInstagram
+} from "../services/api";
+import type { SocialAccount } from "../services/api";
+import type { ContentPost, Platform } from "../types/content";
+import type { OAuthPopupState } from "../App";
+import type { ScheduleDraft } from "./SchedulePost";
 
 interface Props {
   onBack: () => void;
-  onSave: (data: FormData) => Promise<void>;
+  onSave?: (data: FormData) => Promise<void>;
+  socialAccounts?: SocialAccount[];
+  onRefreshAccounts?: () => Promise<SocialAccount[]>;
+  onShowOAuthPopup?: (popup: OAuthPopupState | null) => void;
+  onOpenSchedule?: (draft: ScheduleDraft) => void;
 }
 
-export default function CreatePost({ onBack, onSave }: Props) {
+export default function CreatePost({
+  onBack,
+  socialAccounts,
+  onShowOAuthPopup,
+  onOpenSchedule
+}: Props) {
+  // Post form fields
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [hashtags, setHashtags] = useState("");
-  const [platforms, setPlatforms] = useState<Platform[]>([]);
-  const [scheduledAt, setScheduledAt] = useState("");
   const [video, setVideo] = useState<File | null>(null);
+  const [showShortPopup, setShowShortPopup] = useState(false);
   const [thumbnail, setThumbnail] = useState<File | null>(null);
-  const [saving, setSaving] = useState(false);
+
+  // Connected social accounts state (synced with App.tsx)
+  const [accounts, setAccounts] = useState<SocialAccount[]>(socialAccounts || []);
+  const [connectingPlatform, setConnectingPlatform] = useState<string | null>(null);
+
+  // Publishing & feedback state
+  const [savedPost, setSavedPost] = useState<ContentPost | null>(null);
+  const [previewPlatforms, setPreviewPlatforms] = useState<Platform[]>([
+    "YouTube",
+    "Instagram"
+  ]);
+  const [publishingTarget, setPublishingTarget] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState("");
+  const [youtubeUrl, setYoutubeUrl] = useState("");
   const [error, setError] = useState("");
 
-  async function handleSubmit(status: "Draft" | "Scheduled") {
+  // Detect YouTube Shorts (vertical/square and <= 3 minutes) when a video is selected
+  function handleVideoSelect(file: File | null) {
+    setVideo(file);
+    setShowShortPopup(false);
+    if (!file) return;
+
+    const tempUrl = URL.createObjectURL(file);
+    const videoEl = document.createElement("video");
+    videoEl.preload = "metadata";
+
+    videoEl.onloadedmetadata = () => {
+      URL.revokeObjectURL(tempUrl);
+
+      const isVerticalOrSquare = videoEl.videoHeight >= videoEl.videoWidth;
+      const isShortDuration = videoEl.duration <= 180; // YouTube Shorts: up to 3 minutes
+
+      if (isVerticalOrSquare && isShortDuration) {
+        setShowShortPopup(true);
+      }
+    };
+
+    videoEl.onerror = () => {
+      URL.revokeObjectURL(tempUrl);
+    };
+
+    videoEl.src = tempUrl;
+  }
+
+  // Keep local accounts in sync whenever App.tsx refreshes them after OAuth
+  useEffect(() => {
+    if (socialAccounts) {
+      setAccounts(socialAccounts);
+      setConnectingPlatform(null);
+    }
+  }, [socialAccounts]);
+
+  // Fallback fetch on mount if socialAccounts prop was not passed
+  useEffect(() => {
+    if (!socialAccounts) {
+      getSocialAccounts()
+        .then((data) => setAccounts(data))
+        .catch(() => {});
+    }
+  }, [socialAccounts]);
+
+  // Find connected YouTube and Instagram accounts
+  const ytAccount = accounts.find(
+    (a) => a.platform === "youtube" && a.connected
+  );
+  const igAccount = accounts.find(
+    (a) => a.platform === "instagram" && a.connected
+  );
+
+  // Quick-connect handler for the top status bar buttons
+  async function handleQuickConnect(platform: "youtube" | "instagram") {
     setError("");
+    try {
+      setConnectingPlatform(platform);
+      if (platform === "youtube") {
+        await connectYouTube();
+      } else {
+        await connectInstagram();
+      }
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : `Unable to connect ${platform}.`;
+
+      if (onShowOAuthPopup) {
+        onShowOAuthPopup({
+          title: `${platform === "youtube" ? "YouTube" : "Instagram"} Connection Issue`,
+          message
+        });
+      } else {
+        setError(message);
+      }
+      setConnectingPlatform(null);
+    }
+  }
+
+  // Clear saved post reference whenever user edits form fields or media
+  function resetSavedState() {
+    if (savedPost) {
+      setSavedPost(null);
+      setYoutubeUrl("");
+    }
+  }
+
+  // Save draft post (if not already saved) and publish directly to selected platforms
+  async function handleDirectUpload(targetPlatforms: Platform[]) {
+    setError("");
+    setSuccessMessage("");
 
     if (!title.trim()) {
       setError("Please enter a video title.");
@@ -35,46 +162,73 @@ export default function CreatePost({ onBack, onSave }: Props) {
     }
 
     if (!video) {
-      setError("Please upload a video.");
+      setError("Please select a video file first.");
       return;
     }
 
-    if (platforms.length === 0) {
-      setError("Please select at least one social media platform.");
-      return;
-    }
-
-    if (status === "Scheduled") {
-      if (!scheduledAt || new Date(scheduledAt) <= new Date()) {
-        setError("Please select a valid future publishing date and time.");
-        return;
-      }
-    }
-
-    const data = new FormData();
-
-    data.append("title", title.trim());
-    data.append("description", description);
-    data.append("hashtags", hashtags);
-    data.append("platforms", JSON.stringify(platforms));
-    data.append("scheduledAt", scheduledAt);
-    data.append("status", status);
-    data.append("video", video);
-
-    if (thumbnail) {
-      data.append("thumbnail", thumbnail);
-    }
+    const label = targetPlatforms.join(" & ");
+    setPreviewPlatforms(targetPlatforms);
 
     try {
-      setSaving(true);
-      await onSave(data);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Unable to save post."
+      setPublishingTarget(label);
+
+      let postToPublish = savedPost;
+
+      // Step 1: Save post & upload video/thumbnail to backend if not already saved
+      if (!postToPublish) {
+        const data = new FormData();
+        data.append("title", title.trim());
+        data.append("description", description);
+        data.append("hashtags", hashtags);
+        data.append("platforms", JSON.stringify(targetPlatforms));
+        data.append("scheduledAt", "");
+        data.append("status", "Draft");
+        data.append("video", video);
+
+        if (thumbnail) {
+          data.append("thumbnail", thumbnail);
+        }
+
+        postToPublish = await createPost(data);
+        setSavedPost(postToPublish);
+      }
+
+      // Step 2: Publish the saved post to the selected platform(s)
+      const result = await publishPost(postToPublish.id, targetPlatforms);
+
+      setSavedPost({ ...postToPublish, status: "Published" });
+      setSuccessMessage(
+        result.message || `Uploaded to ${label} successfully!`
       );
+
+      if (result.results?.youtube?.url) {
+        setYoutubeUrl(result.results.youtube.url);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Upload failed.");
     } finally {
-      setSaving(false);
+      setPublishingTarget(null);
     }
+  }
+
+  // Validate form and open the Schedule Post page with the current video draft
+  function handleGoToSchedule() {
+    setError("");
+    if (!title.trim()) {
+      setError("Please enter a video title before scheduling.");
+      return;
+    }
+    if (!video) {
+      setError("Please select a video file before scheduling.");
+      return;
+    }
+    onOpenSchedule?.({
+      title: title.trim(),
+      description,
+      hashtags,
+      video,
+      thumbnail
+    });
   }
 
   return (
@@ -86,124 +240,282 @@ export default function CreatePost({ onBack, onSave }: Props) {
 
       <div className="form-heading">
         <h2>Create New Post</h2>
-        <p>Upload your video and prepare it for social media publishing.</p>
+        <p>Add your video details and upload directly to YouTube and Instagram.</p>
       </div>
 
-      <div className="create-layout">
-        <form
-          className="form-main"
-          onSubmit={event => event.preventDefault()}
+      {/* Top Connected Accounts & Quick-Connect Status Bar */}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+          gap: "12px",
+          marginBottom: "20px"
+        }}
+      >
+        {/* YouTube Status / Connect Card */}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            padding: "12px 16px",
+            borderRadius: "10px",
+            border: "1px solid #e2e8f0",
+            background: "#ffffff"
+          }}
         >
-          {error && (
-            <div className="error-message">{error}</div>
-          )}
+          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+            <Youtube size={22} color="#ff0000" />
+            <div>
+              <div style={{ fontSize: "13px", fontWeight: 600, color: "#0f172a" }}>
+                YouTube:{" "}
+                {ytAccount
+                  ? ytAccount.account_name || "Connected Channel"
+                  : "Not connected"}
+              </div>
+              {ytAccount && (
+                <span
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "4px",
+                    fontSize: "12px",
+                    color: "#16a34a"
+                  }}
+                >
+                  <CheckCircle size={12} /> Connected
+                </span>
+              )}
+            </div>
+          </div>
 
+          {!ytAccount && (
+            <button
+              type="button"
+              className="primary-button"
+              style={{ padding: "6px 12px", fontSize: "13px" }}
+              onClick={() => handleQuickConnect("youtube")}
+              disabled={connectingPlatform !== null}
+            >
+              {connectingPlatform === "youtube" ? (
+                <Loader2 size={14} />
+              ) : (
+                <>
+                  Connect <ExternalLink size={13} />
+                </>
+              )}
+            </button>
+          )}
+        </div>
+
+        {/* Instagram Status / Connect Card */}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            padding: "12px 16px",
+            borderRadius: "10px",
+            border: "1px solid #e2e8f0",
+            background: "#ffffff"
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+            <Instagram size={22} color="#d62976" />
+            <div>
+              <div style={{ fontSize: "13px", fontWeight: 600, color: "#0f172a" }}>
+                Instagram:{" "}
+                {igAccount
+                  ? `@${igAccount.account_name || "Connected Account"}`
+                  : "Not connected"}
+              </div>
+              {igAccount && (
+                <span
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "4px",
+                    fontSize: "12px",
+                    color: "#16a34a"
+                  }}
+                >
+                  <CheckCircle size={12} /> Connected
+                </span>
+              )}
+            </div>
+          </div>
+
+          {!igAccount && (
+            <button
+              type="button"
+              className="primary-button"
+              style={{ padding: "6px 12px", fontSize: "13px" }}
+              onClick={() => handleQuickConnect("instagram")}
+              disabled={connectingPlatform !== null}
+            >
+              {connectingPlatform === "instagram" ? (
+                <Loader2 size={14} />
+              ) : (
+                <>
+                  Connect <ExternalLink size={13} />
+                </>
+              )}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Main Post Form + Live Video Preview */}
+      <div className="create-layout">
+        <form className="form-main" onSubmit={(event) => event.preventDefault()}>
           <section className="form-card">
             <h3>Basic Information</h3>
 
             <div className="form-group">
               <label htmlFor="title">Video Title *</label>
-
               <input
                 id="title"
                 type="text"
                 placeholder="Enter your video title"
                 value={title}
-                onChange={event => setTitle(event.target.value)}
+                onChange={(event) => {
+                  setTitle(event.target.value);
+                  resetSavedState();
+                }}
                 maxLength={200}
               />
             </div>
 
             <div className="form-group">
               <label htmlFor="description">Description</label>
-
               <textarea
                 id="description"
-                rows={5}
+                rows={4}
                 placeholder="Write your video description..."
                 value={description}
-                onChange={event => setDescription(event.target.value)}
+                onChange={(event) => {
+                  setDescription(event.target.value);
+                  resetSavedState();
+                }}
               />
             </div>
 
             <div className="form-group">
               <label htmlFor="hashtags">Hashtags</label>
-
               <input
                 id="hashtags"
                 type="text"
-                placeholder="#business #technology #india"
+                placeholder="#shorts #reels #clipstoreel"
                 value={hashtags}
-                onChange={event => setHashtags(event.target.value)}
+                onChange={(event) => {
+                  setHashtags(event.target.value);
+                  resetSavedState();
+                }}
               />
-
-              <span className="helper-text">
-                Enter hashtags separated by spaces.
-              </span>
             </div>
           </section>
 
           <section className="form-card">
             <h3>Media Upload</h3>
-
             <div className="upload-grid">
               <VideoUploader
                 file={video}
-                onChange={setVideo}
+                onChange={(file) => {
+                  handleVideoSelect(file);
+                  resetSavedState();
+                }}
               />
-
               <ThumbnailUploader
                 file={thumbnail}
-                onChange={setThumbnail}
+                onChange={(file) => {
+                  setThumbnail(file);
+                  resetSavedState();
+                }}
               />
             </div>
           </section>
 
-          <section className="form-card">
-            <h3>Publishing Platforms</h3>
+          {error && <div className="error-message">{error}</div>}
 
-            <PlatformSelector
-              selected={platforms}
-              onChange={setPlatforms}
-            />
+          {successMessage && (
+            <div className="oauth-info">
+              <CheckCircle size={19} />
+              <p>
+                {successMessage}
+                {youtubeUrl && (
+                  <a
+                    href={youtubeUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{
+                      fontWeight: 600,
+                      textDecoration: "underline",
+                      marginLeft: "8px"
+                    }}
+                  >
+                    Watch on YouTube
+                  </a>
+                )}
+              </p>
+            </div>
+          )}
+
+          {/* Direct Publish & Schedule Controls */}
+          <section className="form-card" style={{ border: "2px solid #4f46e5" }}>
+            <h3>Ready to Publish{title.trim() ? `: ${title.trim()}` : ""}</h3>
+            <p style={{ marginBottom: "14px", color: "#475569" }}>
+              Choose where to upload your video right now, or schedule it for later:
+            </p>
+
+            <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="primary-button"
+                disabled={Boolean(publishingTarget)}
+                onClick={() => handleDirectUpload(["YouTube", "Instagram"])}
+              >
+                <UploadCloud size={17} />
+                {publishingTarget === "YouTube & Instagram"
+                  ? "Uploading to Both..."
+                  : "Upload to YouTube & Instagram"}
+              </button>
+
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={Boolean(publishingTarget)}
+                onClick={() => handleDirectUpload(["YouTube"])}
+              >
+                <Youtube size={17} color="#ff0000" />
+                {publishingTarget === "YouTube"
+                  ? "Uploading to YouTube..."
+                  : `Upload to YouTube${ytAccount?.account_name ? ` (${ytAccount.account_name})` : ""}`}
+              </button>
+
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={Boolean(publishingTarget)}
+                onClick={() => handleDirectUpload(["Instagram"])}
+              >
+                <Instagram size={17} color="#d62976" />
+                {publishingTarget === "Instagram"
+                  ? "Uploading to Instagram..."
+                  : `Upload to Instagram${igAccount?.account_name ? ` (@${igAccount.account_name})` : ""}`}
+              </button>
+
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={Boolean(publishingTarget)}
+                onClick={handleGoToSchedule}
+                style={{ borderColor: "#4f46e5", color: "#4f46e5" }}
+              >
+                <Clock size={17} />
+                Schedule Post
+              </button>
+            </div>
           </section>
-
-          <section className="form-card">
-            <h3>
-              <CalendarClock
-                size={19}
-                style={{ verticalAlign: "middle", marginRight: 8 }}
-              />
-              Schedule Publishing
-            </h3>
-
-            <SchedulePicker
-              value={scheduledAt}
-              onChange={setScheduledAt}
-            />
-          </section>
-
-          <div className="form-actions">
-            <button
-              type="button"
-              className="secondary-button"
-              disabled={saving}
-              onClick={() => handleSubmit("Draft")}
-            >
-              <Save size={16} />
-              Save Draft
-            </button>
-
-            <button
-              type="button"
-              className="primary-button"
-              disabled={saving}
-              onClick={() => handleSubmit("Scheduled")}
-            >
-              <CalendarClock size={16} />
-              {saving ? "Saving..." : "Save Schedule"}
-            </button>
-          </div>
         </form>
 
         <VideoPreview
@@ -212,9 +524,55 @@ export default function CreatePost({ onBack, onSave }: Props) {
           title={title}
           description={description}
           hashtags={hashtags}
-          platforms={platforms}
+          platforms={previewPlatforms}
         />
       </div>
+
+      {/* YouTube Short Detection Popup */}
+      {showShortPopup && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            backgroundColor: "rgba(0, 0, 0, 0.55)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 9999,
+            padding: "16px"
+          }}
+        >
+          <div
+            style={{
+              backgroundColor: "#ffffff",
+              color: "#111827",
+              borderRadius: "12px",
+              maxWidth: "420px",
+              width: "100%",
+              padding: "24px",
+              boxShadow: "0 20px 40px rgba(0, 0, 0, 0.25)"
+            }}
+          >
+            <h3 style={{ margin: "0 0 10px 0", fontSize: "18px", fontWeight: 600 }}>
+              YouTube Short Detected
+            </h3>
+            <p style={{ margin: "0 0 20px 0", fontSize: "14px", color: "#4b5563" }}>
+              This video will be uploaded as a <strong>YouTube Short</strong>. Custom thumbnails
+              are not supported for YouTube Shorts (YouTube will pick a frame automatically), but
+              any thumbnail you add will still apply to Instagram Reels.
+            </p>
+            <div style={{ display: "flex", justifyContent: "flex-end" }}>
+              <button
+                type="button"
+                className="primary-button"
+                onClick={() => setShowShortPopup(false)}
+              >
+                Got it
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
