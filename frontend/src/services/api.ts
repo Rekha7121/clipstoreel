@@ -2,7 +2,12 @@ import type { ContentPost } from "../types/content";
 import { supabase } from "../lib/supabase";
 
 // Base API path (proxied to the Express backend in dev / served under /api in prod)
-const API_URL = "/api";
+const rawBase = (import.meta.env.VITE_API_URL || "").trim().replace(/\/$/, "");
+const API_URL = rawBase
+  ? rawBase.endsWith("/api")
+    ? rawBase
+    : `${rawBase}/api`
+  : "/api";
 
 // ==========================================
 // RESPONSE TYPES
