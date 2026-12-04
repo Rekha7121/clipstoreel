@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   Youtube,
   Instagram,
+  Facebook,
   RefreshCw,
   X,
   ShieldCheck,
@@ -17,7 +18,9 @@ import {
   connectYouTube,
   disconnectYouTube,
   connectInstagram,
-  disconnectInstagram
+  disconnectInstagram,
+  connectFacebook,
+  disconnectFacebook
 } from "../services/api";
 
 import type { SocialAccount } from "../services/api";
@@ -52,8 +55,25 @@ const PLATFORMS = [
       "Publish Reels directly to your Instagram Business or Creator account.",
     popupNote:
       "Sign in with Instagram and allow ClipStoreel to publish Reels to your account."
+  },
+  {
+    name: "Facebook",
+    platform: "facebook",
+    icon: Facebook,
+    color: "#1877f2",
+    provider: "Facebook",
+    shortDesc: "Publish Reels & videos directly to your Facebook Page.",
+    popupNote:
+      "Sign in with Facebook and select the Facebook Page where ClipStoreel can publish videos."
   }
 ];
+
+function getPlatformLabel(platform: string) {
+  if (platform === "youtube") return "YouTube";
+  if (platform === "instagram") return "Instagram";
+  if (platform === "facebook") return "Facebook";
+  return platform;
+}
 
 export default function SocialAccounts({
   onGoToCreatePost,
@@ -61,7 +81,7 @@ export default function SocialAccounts({
   onRefreshAccounts,
   onShowOAuthPopup
 }: Props) {
-  // Modal state for the "Continue with Google / Instagram" confirmation dialog
+  // Modal state for the "Continue with Google / Instagram / Facebook" confirmation dialog
   const [selectedPlatform, setSelectedPlatform] =
     useState<(typeof PLATFORMS)[number] | null>(null);
 
@@ -201,6 +221,27 @@ export default function SocialAccounts({
               reason ||
               "Instagram connection stopped before finishing. Please try again."
           });
+        } else if (status === "facebook_success") {
+          setMessage("Facebook connected successfully! Redirecting to Create Post...");
+          if (onGoToCreatePost && hasAny) {
+            redirectTimer = window.setTimeout(() => onGoToCreatePost(), 500);
+          }
+        } else if (status === "facebook_no_page") {
+          showPopupIssue({
+            title: "No Facebook Page Found",
+            message:
+              reason ||
+              "No Facebook Page was found for this account. Create a Facebook Page first, then reconnect.",
+            actionLabel: "Create Facebook Page",
+            actionUrl: "https://www.facebook.com/pages/create"
+          });
+        } else if (status === "facebook_error") {
+          showPopupIssue({
+            title: "Facebook Connection Issue",
+            message:
+              reason ||
+              "Facebook connection stopped before finishing. Please try again."
+          });
         }
       });
     }
@@ -219,8 +260,7 @@ export default function SocialAccounts({
 
   const hasAnyConnected = connectedAccounts.some((a) => a.connected);
 
-  // Start the OAuth flow for YouTube or Instagram with stuck-state detection
-  // Start the OAuth flow for YouTube or Instagram (quick or email/password mode)
+  // Start the OAuth flow for YouTube, Instagram, or Facebook (quick or email/password mode)
   async function handleStartOAuth(
     platform: string,
     mode: "quick" | "credentials" = "quick"
@@ -229,7 +269,7 @@ export default function SocialAccounts({
     setError("");
     setMessage("");
 
-    const label = platform === "youtube" ? "YouTube" : "Instagram";
+    const label = getPlatformLabel(platform);
 
     try {
       setConnecting(true);
@@ -249,6 +289,8 @@ export default function SocialAccounts({
         await connectYouTube(mode);
       } else if (platform === "instagram") {
         await connectInstagram(mode);
+      } else if (platform === "facebook") {
+        await connectFacebook(mode);
       }
     } catch (err) {
       clearStuckTimer();
@@ -268,7 +310,7 @@ export default function SocialAccounts({
   // Disconnect an existing platform and refresh shared state
   async function handleDisconnect(platform: string) {
     if (disconnectingPlatform) return;
-    const label = platform === "youtube" ? "YouTube" : "Instagram";
+    const label = getPlatformLabel(platform);
     try {
       setDisconnectingPlatform(platform);
       setError("");
@@ -278,6 +320,8 @@ export default function SocialAccounts({
         await disconnectYouTube();
       } else if (platform === "instagram") {
         await disconnectInstagram();
+      } else if (platform === "facebook") {
+        await disconnectFacebook();
       }
 
       await loadAccounts(false);
@@ -305,8 +349,8 @@ export default function SocialAccounts({
         <div>
           <h2>Connect Your Accounts</h2>
           <p>
-            Step 1: Connect YouTube and Instagram. Step 2: Create &amp; upload your
-            video.
+            Step 1: Connect YouTube, Instagram, and Facebook. Step 2: Create &amp;
+            upload your video.
           </p>
         </div>
 
@@ -355,6 +399,8 @@ export default function SocialAccounts({
                   <p style={{ color: "#1e293b", fontWeight: 600, fontSize: "13px" }}>
                     {item.platform === "youtube"
                       ? `Channel: ${connected.account_name || "YouTube Channel"}`
+                      : item.platform === "facebook"
+                      ? `Page: ${connected.account_name || "Facebook Page"}`
                       : `@${connected.account_name || "Instagram"}`}
                   </p>
 
@@ -401,7 +447,7 @@ export default function SocialAccounts({
         })}
       </div>
 
-      {/* Confirmation Popup with both Quick Continue and Email & Password Login */}
+      {/* Confirmation Popup with Quick Continue */}
       {selectedPlatform && (
         <div
           className="social-modal-overlay"
@@ -433,7 +479,7 @@ export default function SocialAccounts({
                 <p>Secure connection. ClipStoreel never sees your password.</p>
               </div>
 
-              {/* Option 1: Continue with currently signed-in account */}
+              {/* Continue with currently signed-in account */}
               <button
                 type="button"
                 className="primary-button oauth-button"
@@ -451,8 +497,6 @@ export default function SocialAccounts({
                   </>
                 )}
               </button>
-
-            
             </div>
           </div>
         </div>

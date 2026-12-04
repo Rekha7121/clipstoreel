@@ -1,5 +1,13 @@
 import { useState } from "react";
-import { ArrowLeft, Calendar, Clock, Youtube, Instagram, CheckCircle } from "lucide-react";
+import {
+  ArrowLeft,
+  Calendar,
+  Clock,
+  Youtube,
+  Instagram,
+  Facebook,
+  CheckCircle
+} from "lucide-react";
 import { createPost } from "../services/api";
 import type { ContentPost, Platform } from "../types/content";
 
@@ -27,7 +35,8 @@ function getMinDateTimeLocal() {
 export default function SchedulePost({ draft, onBack, onScheduled }: Props) {
   const [selectedPlatforms, setSelectedPlatforms] = useState<Platform[]>([
     "YouTube",
-    "Instagram"
+    "Instagram",
+    "Facebook"
   ]);
   const [scheduledDateTime, setScheduledDateTime] = useState("");
   const [saving, setSaving] = useState(false);
@@ -65,7 +74,9 @@ export default function SchedulePost({ draft, onBack, onScheduled }: Props) {
     }
 
     if (selectedPlatforms.length === 0) {
-      setError("Please select at least one platform (YouTube or Instagram).");
+      setError(
+        "Please select at least one platform (YouTube, Instagram, or Facebook)."
+      );
       return;
     }
 
@@ -156,6 +167,20 @@ export default function SchedulePost({ draft, onBack, onScheduled }: Props) {
               <Instagram size={17} />
               Instagram
               {selectedPlatforms.includes("Instagram") && <CheckCircle size={15} />}
+            </button>
+
+            <button
+              type="button"
+              className={
+                selectedPlatforms.includes("Facebook")
+                  ? "primary-button"
+                  : "secondary-button"
+              }
+              onClick={() => togglePlatform("Facebook")}
+            >
+              <Facebook size={17} />
+              Facebook
+              {selectedPlatforms.includes("Facebook") && <CheckCircle size={15} />}
             </button>
           </div>
         </div>

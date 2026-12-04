@@ -36,13 +36,13 @@ export default function App() {
   // Active page navigation (defaults to Social Accounts until at least one platform is connected)
   const [activePage, setActivePage] = useState("Social Accounts");
 
-  // Workspace data: user's saved posts and connected YouTube/Instagram accounts
+  // Workspace data: user's saved posts and connected YouTube/Instagram/Facebook accounts
   const [posts, setPosts] = useState<ContentPost[]>([]);
   const [socialAccounts, setSocialAccounts] = useState<SocialAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  // Global modal for OAuth errors or missing YouTube channel / Instagram Professional account
+  // Global modal for OAuth errors or missing YouTube channel / Instagram account / Facebook Page
   const [oauthPopup, setOauthPopup] = useState<OAuthPopupState | null>(null);
 
   // Holds the current video draft when navigating from Create Post -> Schedule Post
@@ -81,7 +81,8 @@ export default function App() {
       // Connected successfully -> refresh accounts and jump directly to Create Post
       if (
         socialConnection === "instagram_success" ||
-        socialConnection === "youtube_success"
+        socialConnection === "youtube_success" ||
+        socialConnection === "facebook_success"
       ) {
         await refreshAccounts();
         setOauthPopup(null);
@@ -113,6 +114,19 @@ export default function App() {
         return;
       }
 
+      // Facebook login has no managed Facebook Page
+      if (socialConnection === "facebook_no_page") {
+        setOauthPopup({
+          title: "No Facebook Page Found",
+          message:
+            reason ||
+            "No Facebook Page was found for this account. Create or select a Facebook Page where you have posting access, then reconnect.",
+          actionLabel: "Create Facebook Page",
+          actionUrl: "https://www.facebook.com/pages/create"
+        });
+        return;
+      }
+
       // General Instagram OAuth error or cancelled flow
       if (socialConnection === "instagram_error") {
         setOauthPopup({
@@ -120,6 +134,17 @@ export default function App() {
           message:
             reason ||
             "Instagram connection stopped before finishing. If you are logged into Facebook in this browser, try logging out of Facebook or using an Incognito window."
+        });
+        return;
+      }
+
+      // General Facebook OAuth error or cancelled flow
+      if (socialConnection === "facebook_error") {
+        setOauthPopup({
+          title: "Facebook Connection Issue",
+          message:
+            reason ||
+            "Facebook connection stopped before finishing. Please try connecting again."
         });
         return;
       }

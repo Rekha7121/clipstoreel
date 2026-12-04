@@ -135,7 +135,6 @@ export async function getYouTubeChannel(accessToken) {
   };
 }
 
-
 // 6. Unlock (decrypt) the saved token from Supabase
 export function decryptToken(encryptedText) {
   if (!encryptedText) return null;
@@ -177,18 +176,34 @@ export async function refreshGoogleAccessToken(refreshToken) {
   return data.access_token;
 }
 
-// 8. Upload the video file (and optional thumbnail) directly to the user's YouTube channel
+// 8. Upload the video file (and optional thumbnail) directly or schedule it for YouTube Studio
 export async function uploadVideoToYouTube({
   accessToken,
   videoFilePath,
   thumbnailFilePath,
   title,
   description,
-  hashtags = []
+  hashtags = [],
+  publishAt = null
 }) {
   const fullDescription = [description, hashtags.join(" ")]
     .filter(Boolean)
     .join("\n\n");
+
+  const scheduledDate = publishAt ? new Date(publishAt) : null;
+  const isScheduledFuture =
+    Boolean(scheduledDate) &&
+    !Number.isNaN(scheduledDate.getTime()) &&
+    scheduledDate > new Date();
+
+  const status = {
+    privacyStatus: isScheduledFuture ? "private" : "public"
+  };
+
+  // YouTube requires privacyStatus "private" when scheduling a future publishAt time
+  if (isScheduledFuture) {
+    status.publishAt = scheduledDate.toISOString();
+  }
 
   const metadata = {
     snippet: {
@@ -196,9 +211,7 @@ export async function uploadVideoToYouTube({
       description: fullDescription,
       tags: hashtags.map((tag) => tag.replace("#", ""))
     },
-    status: {
-      privacyStatus: "public"
-    }
+    status
   };
 
   const form = new FormData();
@@ -222,7 +235,7 @@ export async function uploadVideoToYouTube({
     throw new Error(data.error?.message || "YouTube video upload failed.");
   }
 
- // Upload custom thumbnail if provided (optional — never fails the video upload)
+  // Upload custom thumbnail if provided (optional — never fails the video upload)
   if (thumbnailFilePath && fs.existsSync(thumbnailFilePath)) {
     try {
       const lowerPath = thumbnailFilePath.toLowerCase();
@@ -259,6 +272,7 @@ export async function uploadVideoToYouTube({
 
   return {
     videoId: data.id,
-    url: `https://www.youtube.com/watch?v=${data.id}`
+    url: `https://www.youtube.com/watch?v=${data.id}`,
+    scheduled: isScheduledFuture
   };
 }

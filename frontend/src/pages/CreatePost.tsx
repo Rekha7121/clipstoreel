@@ -4,6 +4,7 @@ import {
   UploadCloud,
   Youtube,
   Instagram,
+  Facebook,
   CheckCircle,
   ExternalLink,
   Loader2,
@@ -19,7 +20,8 @@ import {
   publishPost,
   getSocialAccounts,
   connectYouTube,
-  connectInstagram
+  connectInstagram,
+  connectFacebook
 } from "../services/api";
 import type { SocialAccount } from "../services/api";
 import type { ContentPost, Platform } from "../types/content";
@@ -57,11 +59,13 @@ export default function CreatePost({
   const [savedPost, setSavedPost] = useState<ContentPost | null>(null);
   const [previewPlatforms, setPreviewPlatforms] = useState<Platform[]>([
     "YouTube",
-    "Instagram"
+    "Instagram",
+    "Facebook"
   ]);
   const [publishingTarget, setPublishingTarget] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState("");
   const [youtubeUrl, setYoutubeUrl] = useState("");
+  const [facebookUrl, setFacebookUrl] = useState("");
   const [error, setError] = useState("");
 
   // Detect YouTube Shorts (vertical/square and <= 3 minutes) when a video is selected
@@ -109,31 +113,45 @@ export default function CreatePost({
     }
   }, [socialAccounts]);
 
-  // Find connected YouTube and Instagram accounts
+  // Find connected YouTube, Instagram, and Facebook accounts
   const ytAccount = accounts.find(
     (a) => a.platform === "youtube" && a.connected
   );
   const igAccount = accounts.find(
     (a) => a.platform === "instagram" && a.connected
   );
+  const fbAccount = accounts.find(
+    (a) => a.platform === "facebook" && a.connected
+  );
 
   // Quick-connect handler for the top status bar buttons
-  async function handleQuickConnect(platform: "youtube" | "instagram") {
+  async function handleQuickConnect(
+    platform: "youtube" | "instagram" | "facebook"
+  ) {
     setError("");
+    const label =
+      platform === "youtube"
+        ? "YouTube"
+        : platform === "instagram"
+        ? "Instagram"
+        : "Facebook";
+
     try {
       setConnectingPlatform(platform);
       if (platform === "youtube") {
         await connectYouTube();
-      } else {
+      } else if (platform === "instagram") {
         await connectInstagram();
+      } else {
+        await connectFacebook();
       }
     } catch (err) {
       const message =
-        err instanceof Error ? err.message : `Unable to connect ${platform}.`;
+        err instanceof Error ? err.message : `Unable to connect ${label}.`;
 
       if (onShowOAuthPopup) {
         onShowOAuthPopup({
-          title: `${platform === "youtube" ? "YouTube" : "Instagram"} Connection Issue`,
+          title: `${label} Connection Issue`,
           message
         });
       } else {
@@ -148,6 +166,7 @@ export default function CreatePost({
     if (savedPost) {
       setSavedPost(null);
       setYoutubeUrl("");
+      setFacebookUrl("");
     }
   }
 
@@ -204,6 +223,9 @@ export default function CreatePost({
       if (result.results?.youtube?.url) {
         setYoutubeUrl(result.results.youtube.url);
       }
+      if (result.results?.facebook?.url) {
+        setFacebookUrl(result.results.facebook.url);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Upload failed.");
     } finally {
@@ -240,7 +262,10 @@ export default function CreatePost({
 
       <div className="form-heading">
         <h2>Create New Post</h2>
-        <p>Add your video details and upload directly to YouTube and Instagram.</p>
+        <p>
+          Add your video details and upload directly to YouTube, Instagram, and
+          Facebook.
+        </p>
       </div>
 
       {/* Top Connected Accounts & Quick-Connect Status Bar */}
@@ -363,6 +388,62 @@ export default function CreatePost({
             </button>
           )}
         </div>
+
+        {/* Facebook Status / Connect Card */}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            padding: "12px 16px",
+            borderRadius: "10px",
+            border: "1px solid #e2e8f0",
+            background: "#ffffff"
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+            <Facebook size={22} color="#1877f2" />
+            <div>
+              <div style={{ fontSize: "13px", fontWeight: 600, color: "#0f172a" }}>
+                Facebook:{" "}
+                {fbAccount
+                  ? fbAccount.account_name || "Connected Page"
+                  : "Not connected"}
+              </div>
+              {fbAccount && (
+                <span
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "4px",
+                    fontSize: "12px",
+                    color: "#16a34a"
+                  }}
+                >
+                  <CheckCircle size={12} /> Connected
+                </span>
+              )}
+            </div>
+          </div>
+
+          {!fbAccount && (
+            <button
+              type="button"
+              className="primary-button"
+              style={{ padding: "6px 12px", fontSize: "13px" }}
+              onClick={() => handleQuickConnect("facebook")}
+              disabled={connectingPlatform !== null}
+            >
+              {connectingPlatform === "facebook" ? (
+                <Loader2 size={14} />
+              ) : (
+                <>
+                  Connect <ExternalLink size={13} />
+                </>
+              )}
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Main Post Form + Live Video Preview */}
@@ -456,6 +537,20 @@ export default function CreatePost({
                     Watch on YouTube
                   </a>
                 )}
+                {facebookUrl && (
+                  <a
+                    href={facebookUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{
+                      fontWeight: 600,
+                      textDecoration: "underline",
+                      marginLeft: "8px"
+                    }}
+                  >
+                    View on Facebook
+                  </a>
+                )}
               </p>
             </div>
           )}
@@ -472,12 +567,14 @@ export default function CreatePost({
                 type="button"
                 className="primary-button"
                 disabled={Boolean(publishingTarget)}
-                onClick={() => handleDirectUpload(["YouTube", "Instagram"])}
+                onClick={() =>
+                  handleDirectUpload(["YouTube", "Instagram", "Facebook"])
+                }
               >
                 <UploadCloud size={17} />
-                {publishingTarget === "YouTube & Instagram"
-                  ? "Uploading to Both..."
-                  : "Upload to YouTube & Instagram"}
+                {publishingTarget === "YouTube & Instagram & Facebook"
+                  ? "Uploading to All..."
+                  : "Upload to All Platforms"}
               </button>
 
               <button
@@ -502,6 +599,18 @@ export default function CreatePost({
                 {publishingTarget === "Instagram"
                   ? "Uploading to Instagram..."
                   : `Upload to Instagram${igAccount?.account_name ? ` (@${igAccount.account_name})` : ""}`}
+              </button>
+
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={Boolean(publishingTarget)}
+                onClick={() => handleDirectUpload(["Facebook"])}
+              >
+                <Facebook size={17} color="#1877f2" />
+                {publishingTarget === "Facebook"
+                  ? "Uploading to Facebook..."
+                  : `Upload to Facebook${fbAccount?.account_name ? ` (${fbAccount.account_name})` : ""}`}
               </button>
 
               <button

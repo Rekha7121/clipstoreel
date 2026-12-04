@@ -19,6 +19,7 @@ export interface PublishResponse {
   results?: {
     youtube?: { videoId: string; url: string };
     instagram?: { mediaId: string };
+    facebook?: { id: string; type: "reel" | "video"; url: string };
   };
 }
 
@@ -168,7 +169,7 @@ export async function deletePost(id: string): Promise<void> {
   }
 }
 
-// Publish a saved post to the selected platforms (YouTube and/or Instagram)
+// Publish a saved post to the selected platforms (YouTube, Instagram, and/or Facebook)
 export async function publishPost(
   postId: string,
   platforms: string[]
@@ -197,10 +198,10 @@ export async function publishPost(
 }
 
 // ==========================================
-// SOCIAL ACCOUNTS API (YOUTUBE & INSTAGRAM)
+// SOCIAL ACCOUNTS API (YOUTUBE, INSTAGRAM & FACEBOOK)
 // ==========================================
 
-// Fetch the logged-in user's connected YouTube and Instagram accounts
+// Fetch the logged-in user's connected social accounts
 export async function getSocialAccounts(): Promise<SocialAccount[]> {
   const headers = await getAuthHeaders();
 
@@ -293,6 +294,46 @@ export async function disconnectInstagram() {
 
   if (!response.ok) {
     throw new Error(data.message || "Unable to disconnect Instagram.");
+  }
+
+  return data;
+}
+
+// Start Facebook Page OAuth flow ("quick" = standard login, "credentials" = force re-authentication)
+export async function connectFacebook(
+  mode: "quick" | "credentials" = "quick"
+) {
+  const headers = await getAuthHeaders();
+
+  const response = await fetch(`${API_URL}/social/facebook/connect`, {
+    method: "POST",
+    headers: {
+      ...headers,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ mode })
+  });
+
+  const data: SocialConnectResponse = await response.json();
+
+  if (!response.ok || !data.authUrl) {
+    throw new Error(data.message || "Unable to start Facebook connection.");
+  }
+
+  window.location.href = data.authUrl;
+}
+
+// Disconnect the user's Facebook Page from ClipStoreel
+export async function disconnectFacebook() {
+  const response = await fetch(`${API_URL}/social/facebook/disconnect`, {
+    method: "DELETE",
+    headers: await getAuthHeaders()
+  });
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(data.message || "Unable to disconnect Facebook.");
   }
 
   return data;
