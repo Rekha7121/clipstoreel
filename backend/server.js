@@ -318,7 +318,7 @@ app.post(
   async (req, res) => {
     const video = req.files?.video?.[0];
     const thumbnail = req.files?.thumbnail?.[0];
-
+    let keepLocalFiles = false;
     try {
       const { title, description, hashtags, platforms, scheduledAt, status } = req.body;
 
@@ -468,6 +468,9 @@ app.post(
         .single();
 
       if (error) throw error;
+      if (postStatus === "Draft") {
+        keepLocalFiles = true;
+      }
 
       const responseMessage =
         postStatus === "Scheduled" && hasYouTube
@@ -489,8 +492,10 @@ app.post(
         message: error.message || "Unable to save post."
       });
     } finally {
+      if (!keepLocalFiles) {
       safeUnlink(video?.path);
       safeUnlink(thumbnail?.path);
+    }
     }
   }
 );
