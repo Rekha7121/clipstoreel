@@ -381,6 +381,7 @@ app.post(
     }
   }
 );
+
 // Delete a post owned by the logged-in user and clean up local media files
 app.delete("/api/posts/:id", verifySupabaseUser, async (req, res) => {
   try {
@@ -899,6 +900,7 @@ async function publishPostToPlatforms(post, userId, targetPlatforms = null) {
     errors
   };
 }
+
 // Upload a local file to Supabase Storage and return its public HTTPS URL
 async function uploadFileToSupabaseStorage(localFilePath, folder = "videos") {
   const fileBuffer = fs.readFileSync(localFilePath);
@@ -935,6 +937,7 @@ async function deleteFromSupabaseStorage(publicUrl) {
 
   await supabaseAdmin.storage.from("scheduled-videos").remove([storagePath]);
 }
+
 // Direct publish endpoint (unchanged behavior)
 app.post("/api/posts/:id/publish", verifySupabaseUser, async (req, res) => {
   try {
@@ -969,7 +972,7 @@ app.post("/api/posts/:id/publish", verifySupabaseUser, async (req, res) => {
 });
 
 // ==========================================
-// BACKGROUND SCHEDULER (CHECKS EVERY 30 SECONDS)
+// BACKGROUND SCHEDULER (CHECKS EVERY 60 SECONDS)
 // ==========================================
 
 let schedulerRunning = false;
@@ -981,22 +984,34 @@ async function processScheduledPosts() {
   try {
     const nowIso = new Date().toISOString();
 
-    // Find all Scheduled posts whose scheduled_at time has arrived
+    // Find all Scheduled posts whose scheduled_at time has arrived (oldest first)
     const { data: duePosts, error } = await supabaseAdmin
       .from("posts")
       .select("*")
       .eq("status", "Scheduled")
-      .lte("scheduled_at", nowIso);
+      .lte("scheduled_at", nowIso)
+      .order("scheduled_at", { ascending: true });
 
     if (error || !duePosts?.length) return;
 
     for (const post of duePosts) {
-      // Lock the post so it isn't picked up twice on the next tick
-      await supabaseAdmin
+      // Atomically claim the post so it isn't picked up twice on the next tick or another instance
+      const { data: claimedPost, error: claimError } = await supabaseAdmin
         .from("posts")
         .update({ status: "Publishing" })
         .eq("id", post.id)
-        .eq("status", "Scheduled");
+        .eq("status", "Scheduled")
+        .select()
+        .maybeSingle();
+
+      if (claimError) {
+        console.error(`Failed to claim scheduled post ${post.id}:`, claimError.message);
+        continue;
+      }
+
+      if (!claimedPost) {
+        continue;
+      }
 
       let tempVideoPath = null;
       let tempThumbPath = null;
@@ -1029,24 +1044,12 @@ async function processScheduledPosts() {
 
         console.log(`Auto-publishing scheduled post: ${post.title} (${post.id}) ->`, platforms);
         await publishPostToPlatforms(post, post.user_id, platforms);
-        // SEARCH FOR: await publishPostToPlatforms(post, post.user_id, platforms);
-        console.log(`Auto-publishing scheduled post: ${post.title} (${post.id}) ->`, platforms);
-        await publishPostToPlatforms(post, post.user_id, platforms);
-        // Update status from "Publishing" to "Published" in Supabase
-          await supabaseAdmin
-             .from("posts")
-             .update({ status: "Published" })
-             .eq("id", post.id);
 
         // Update status from "Publishing" to "Published" in Supabase
         await supabaseAdmin
           .from("posts")
           .update({ status: "Published" })
           .eq("id", post.id);
-
-        // Delete video & thumbnail from Supabase Storage after publishing
-        await deleteFromSupabaseStorage(post.video_url);
-        await deleteFromSupabaseStorage(post.thumbnail_url);
 
         // Delete video & thumbnail from Supabase Storage after publishing
         await deleteFromSupabaseStorage(post.video_url);
@@ -1075,7 +1078,7 @@ async function processScheduledPosts() {
 }
 
 // Start the scheduler right before app.listen(...)
-setInterval(processScheduledPosts, 30 * 1000);
+setInterval(processScheduledPosts, 60 * 1000);
 
 // ==========================================
 // GLOBAL ERROR HANDLER
