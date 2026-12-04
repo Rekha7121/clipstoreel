@@ -1,11 +1,14 @@
+// Node file system and path helpers for reading video/thumbnail binaries and filenames
 import fs from "fs";
 import path from "path";
 
+// Meta Graph API version and endpoint roots for standard Graph, video uploads, and resumable Reels
 const META_API_VERSION = process.env.META_API_VERSION || "v27.0";
 const GRAPH_BASE = `https://graph.facebook.com/${META_API_VERSION}`;
 const GRAPH_VIDEO_BASE = `https://graph-video.facebook.com/${META_API_VERSION}`;
 const RUPLOAD_BASE = `https://rupload.facebook.com/video-upload/${META_API_VERSION}`;
 
+// Read and validate Facebook OAuth & redirect environment variables
 function getFacebookConfig() {
   const appId = process.env.META_APP_ID;
   const appSecret = process.env.META_APP_SECRET;
@@ -24,6 +27,7 @@ function getFacebookConfig() {
   return { appId, appSecret, configId, redirectUri };
 }
 
+// Build Facebook OAuth dialog URL using Meta configuration ID and CSRF state
 export function createFacebookAuthUrl(state, mode = "quick") {
   const { appId, configId, redirectUri } = getFacebookConfig();
 
@@ -36,6 +40,7 @@ export function createFacebookAuthUrl(state, mode = "quick") {
     state
   });
 
+  // Re-request permissions when user chooses credentials/account switching mode
   if (mode === "credentials") {
     params.set("auth_type", "rerequest");
   }
@@ -43,10 +48,11 @@ export function createFacebookAuthUrl(state, mode = "quick") {
   return `https://www.facebook.com/${META_API_VERSION}/dialog/oauth?${params.toString()}`;
 }
 
+// Exchange Facebook authorization code for a short-lived token, then upgrade to long-lived
 export async function exchangeFacebookCode(code) {
   const { appId, appSecret, redirectUri } = getFacebookConfig();
 
-  // 1. Exchange authorization code for short-lived User Access Token
+  // Step 1: Exchange authorization code for initial User Access Token
   const tokenParams = new URLSearchParams({
     client_id: appId,
     client_secret: appSecret,
@@ -65,7 +71,7 @@ export async function exchangeFacebookCode(code) {
     );
   }
 
-  // 2. Upgrade to a long-lived User Access Token so Page tokens do not expire
+  // Step 2: Upgrade to long-lived User Access Token so Page tokens remain durable
   const longParams = new URLSearchParams({
     grant_type: "fb_exchange_token",
     client_id: appId,
@@ -82,10 +88,11 @@ export async function exchangeFacebookCode(code) {
     return longData;
   }
 
-  // Fallback to initial token if long-lived exchange is skipped
+  // Fall back to initial token if long-lived exchange returns no token
   return tokenData;
 }
 
+// Fetch the first managed Facebook Page with an access token for publishing
 export async function getFacebookPage(userAccessToken) {
   const params = new URLSearchParams({
     fields: "id,name,access_token",
@@ -104,6 +111,7 @@ export async function getFacebookPage(userAccessToken) {
   const pages = Array.isArray(data.data) ? data.data : [];
   const page = pages.find((p) => p.id && p.access_token);
 
+  // Throw tagged error so server.js/App.tsx can open the "No Facebook Page Found" modal
   if (!page) {
     const err = new Error(
       "No Facebook Page was found for this account. Create or select a Facebook Page where you have posting access, then reconnect."
@@ -119,6 +127,7 @@ export async function getFacebookPage(userAccessToken) {
   };
 }
 
+// Format video title, description, and normalized #hashtags into post caption text
 function buildCaption(title, description, hashtags = []) {
   const cleanTags = (Array.isArray(hashtags) ? hashtags : [])
     .map((tag) => String(tag || "").trim())
@@ -131,11 +140,12 @@ function buildCaption(title, description, hashtags = []) {
     .join("\n\n");
 }
 
+// Upload video as a Facebook Reel using start -> rupload binary -> finish flow
 async function uploadAsFacebookReel({ pageAccessToken, pageId, videoFilePath, caption }) {
   const fileBuffer = fs.readFileSync(videoFilePath);
   const fileSize = fileBuffer.length;
 
-  // Step 1: Initialize Reels upload session
+  // Step 1: Initialize Reels upload session and obtain video_id
   const startRes = await fetch(`${GRAPH_BASE}/${pageId}/video_reels`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -154,7 +164,7 @@ async function uploadAsFacebookReel({ pageAccessToken, pageId, videoFilePath, ca
 
   const videoId = startData.video_id;
 
-  // Step 2: Upload raw binary video to rupload.facebook.com
+  // Step 2: Upload raw video bytes to Meta's rupload endpoint
   const uploadRes = await fetch(`${RUPLOAD_BASE}/${videoId}`, {
     method: "POST",
     headers: {
@@ -174,7 +184,7 @@ async function uploadAsFacebookReel({ pageAccessToken, pageId, videoFilePath, ca
     );
   }
 
-  // Step 3: Publish the Reel
+  // Step 3: Finalize and publish the Facebook Reel with caption description
   const finishParams = new URLSearchParams({
     access_token: pageAccessToken,
     video_id: videoId,
@@ -202,10 +212,12 @@ async function uploadAsFacebookReel({ pageAccessToken, pageId, videoFilePath, ca
   };
 }
 
+// Upload video (and optional custom thumbnail image) to a Facebook Page via /{pageId}/videos
 async function uploadAsFacebookPageVideo({
   pageAccessToken,
   pageId,
   videoFilePath,
+  thumbnailFilePath = null,
   title,
   caption
 }) {
@@ -221,6 +233,21 @@ async function uploadAsFacebookPageVideo({
     new Blob([fileBuffer], { type: "video/mp4" }),
     fileName
   );
+
+  // Attach thumbnail image when provided so Facebook applies the custom cover
+  if (thumbnailFilePath && fs.existsSync(thumbnailFilePath)) {
+    const thumbBuffer = fs.readFileSync(thumbnailFilePath);
+    const thumbName = path.basename(thumbnailFilePath) || "thumbnail.jpg";
+    const thumbMime = thumbName.toLowerCase().endsWith(".png")
+      ? "image/png"
+      : "image/jpeg";
+
+    formData.append(
+      "thumb",
+      new Blob([thumbBuffer], { type: thumbMime }),
+      thumbName
+    );
+  }
 
   const res = await fetch(`${GRAPH_VIDEO_BASE}/${pageId}/videos`, {
     method: "POST",
@@ -241,10 +268,12 @@ async function uploadAsFacebookPageVideo({
   };
 }
 
+// Publish to Facebook: tries Reels first, then falls back to standard Page Video with thumbnail
 export async function uploadVideoToFacebook({
   pageAccessToken,
   pageId,
   videoFilePath,
+  thumbnailFilePath = null,
   title,
   description,
   hashtags = []
@@ -255,8 +284,7 @@ export async function uploadVideoToFacebook({
 
   const caption = buildCaption(title, description, hashtags);
 
-  // Try publishing as a Facebook Reel first; fall back to standard Page Video
-  // if the video does not meet Reels format/duration requirements.
+  // Attempt Reels flow first; fall back to standard Page video upload when needed
   try {
     return await uploadAsFacebookReel({
       pageAccessToken,
@@ -273,6 +301,7 @@ export async function uploadVideoToFacebook({
       pageAccessToken,
       pageId,
       videoFilePath,
+      thumbnailFilePath,
       title,
       caption
     });

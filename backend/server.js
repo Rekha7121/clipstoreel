@@ -1,3 +1,4 @@
+// Express web server & middleware imports
 import express from "express";
 import cors from "cors";
 import multer from "multer";
@@ -7,9 +8,11 @@ import crypto from "crypto";
 import { fileURLToPath } from "url";
 import "dotenv/config";
 
+// Supabase client (auth token check) and admin client (DB & Storage operations)
 import { supabase } from "./utils/supabase.js";
 import { supabaseAdmin } from "./utils/supabaseAdmin.js";
 
+// YouTube OAuth, token encryption/refresh, and video upload service
 import {
   generateOAuthState,
   hashOAuthState,
@@ -23,6 +26,7 @@ import {
   getYouTubeChannel
 } from "./services/youtubeService.js";
 
+// Instagram OAuth and Reels publishing service
 import {
   createInstagramAuthUrl,
   exchangeInstagramCode,
@@ -30,6 +34,7 @@ import {
   uploadVideoToInstagram
 } from "./services/instagramService.js";
 
+// Facebook Page OAuth and video publishing service
 import {
   createFacebookAuthUrl,
   exchangeFacebookCode,
@@ -43,26 +48,29 @@ import {
 
 const app = express();
 const PORT = Number(process.env.PORT || 4000);
+// Normalize frontend origin (strip trailing slash) for OAuth redirects
 const FRONTEND_URL = (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/$/, "");
 
-// Resolve __dirname in ES Modules
+// Resolve __dirname in ES module scope
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Ensure local uploads directory exists
+// Ensure local temporary uploads folder exists
 const uploadsDir = path.join(__dirname, "uploads");
 fs.mkdirSync(uploadsDir, { recursive: true });
 
+// Enable CORS and JSON body parsing
 app.use(cors());
 app.use(express.json());
 
-// Serve uploaded videos & thumbnails statically
+// Serve locally stored videos and thumbnails
 app.use("/uploads", express.static(uploadsDir));
 
 // ==========================================
 // FILE PATH & REMOTE MEDIA HELPERS
 // ==========================================
 
+// Extract clean filename from either a local path or an HTTPS URL
 function getSafeFileName(fileUrl) {
   if (!fileUrl) return "";
   try {
@@ -70,17 +78,19 @@ function getSafeFileName(fileUrl) {
       return path.basename(new URL(fileUrl).pathname);
     }
   } catch {
-    // Fallback to path.basename below
+    // Fall back to path.basename if URL parsing fails
   }
   return path.basename(fileUrl);
 }
 
+// Safely delete a file from disk if it exists
 function safeUnlink(filePath) {
   if (filePath && fs.existsSync(filePath)) {
     fs.unlinkSync(filePath);
   }
 }
 
+// Download remote Supabase Storage media into local uploads folder for publishing
 async function downloadRemoteFileToUploads(fileUrl, required = true) {
   if (typeof fileUrl !== "string" || !fileUrl.startsWith("https://")) {
     return null;
@@ -100,12 +110,15 @@ async function downloadRemoteFileToUploads(fileUrl, required = true) {
   return localPath;
 }
 
+// Parse boolean Short flag from request body or DB record
+function parseIsShortFlag(value) {
+  return value === true || String(value).toLowerCase() === "true";
+}
+
 // ==========================================
 // OAUTH CALLBACK RESPONSE HELPER
 // ==========================================
-// Handles BOTH popup windows and full-page redirects:
-// - If opened in a popup, notifies the parent app via postMessage and closes the popup.
-// - If opened in a normal tab, redirects directly back to the ClipStoreel frontend.
+// Sends OAuth result back to popup opener via postMessage, or redirects full-page tabs to FRONTEND_URL
 function sendOAuthResult(res, { socialConnection, reason = "" }) {
   const params = new URLSearchParams({
     social_connection: socialConnection
@@ -156,6 +169,7 @@ function sendOAuthResult(res, { socialConnection, reason = "" }) {
 // FILE UPLOAD CONFIGURATION (MULTER)
 // ==========================================
 
+// Store uploaded video and thumbnail files on disk with unique UUID names
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
     cb(null, uploadsDir);
@@ -167,6 +181,7 @@ const storage = multer.diskStorage({
   }
 });
 
+// Enforce 500 MB limit and validate video/image MIME types
 const upload = multer({
   storage,
   limits: {
@@ -189,6 +204,7 @@ const upload = multer({
 // AUTHENTICATION MIDDLEWARE (SUPABASE JWT)
 // ==========================================
 
+// Verify Bearer JWT token with Supabase Auth and attach req.user
 async function verifySupabaseUser(req, res, next) {
   try {
     const authorization = req.headers.authorization || "";
@@ -225,6 +241,7 @@ async function verifySupabaseUser(req, res, next) {
 // HEALTH CHECK ROUTES
 // ==========================================
 
+// Basic server liveness probe
 app.get("/api/health", (req, res) => {
   res.json({
     success: true,
@@ -233,6 +250,7 @@ app.get("/api/health", (req, res) => {
   });
 });
 
+// Authenticated token verification check
 app.get("/api/auth-check", verifySupabaseUser, (req, res) => {
   res.json({
     success: true,
@@ -241,6 +259,7 @@ app.get("/api/auth-check", verifySupabaseUser, (req, res) => {
   });
 });
 
+// Database connectivity check against posts table
 app.get("/api/supabase-health", async (req, res) => {
   try {
     const { error } = await supabase.from("posts").select("id").limit(1);
@@ -263,7 +282,7 @@ app.get("/api/supabase-health", async (req, res) => {
 // MULTI-USER POSTS API
 // ==========================================
 
-// Convert database post row into frontend-friendly shape
+// Normalize database post row into frontend-expected fields
 function formatPost(post) {
   return {
     id: post.id,
@@ -277,13 +296,14 @@ function formatPost(post) {
     videoUrl: post.video_url || "",
     thumbnailName: post.thumbnail_name || "",
     thumbnailUrl: post.thumbnail_url || "",
+    isShort: parseIsShortFlag(post.is_short),
     scheduledAt: post.scheduled_at,
     status: post.status,
     createdAt: post.created_at
   };
 }
 
-// Get all posts belonging to the logged-in user
+// Fetch all posts belonging to the authenticated user
 app.get("/api/posts", verifySupabaseUser, async (req, res) => {
   try {
     const { data, error } = await supabaseAdmin
@@ -307,7 +327,7 @@ app.get("/api/posts", verifySupabaseUser, async (req, res) => {
   }
 });
 
-// Create a new post (Draft or Scheduled) for the logged-in user
+// Create a Draft or Scheduled post for the authenticated user
 app.post(
   "/api/posts",
   verifySupabaseUser,
@@ -318,9 +338,21 @@ app.post(
   async (req, res) => {
     const video = req.files?.video?.[0];
     const thumbnail = req.files?.thumbnail?.[0];
+    // Draft files stay on disk until direct publish completes
     let keepLocalFiles = false;
+
     try {
-      const { title, description, hashtags, platforms, scheduledAt, status } = req.body;
+      const {
+        title,
+        description,
+        hashtags,
+        platforms,
+        scheduledAt,
+        status,
+        isShort
+      } = req.body;
+
+      const shortVideo = parseIsShortFlag(isShort);
 
       if (!title?.trim()) {
         return res.status(400).json({
@@ -378,13 +410,13 @@ app.post(
       const hasYouTube = parsedPlatforms.includes("YouTube");
       const supabaseScheduledPlatforms = parsedPlatforms.filter((p) => p !== "YouTube");
 
-      // Default to local uploads path (used for direct Draft uploads)
+      // Default URLs for local Draft posts
       let videoUrl = `/uploads/${video.filename}`;
       let thumbnailUrl = thumbnail ? `/uploads/${thumbnail.filename}` : "";
       let youtubeScheduledResult = null;
 
       if (postStatus === "Scheduled") {
-        // 1. Schedule YouTube videos directly in YouTube Studio via publishAt
+        // 1. Schedule YouTube directly via publishAt; skip custom thumbnail when shortVideo is true
         if (hasYouTube) {
           const { data: ytAccount, error: ytAccError } = await supabaseAdmin
             .from("social_accounts")
@@ -404,10 +436,13 @@ app.post(
           const refreshToken = decryptToken(ytAccount.refresh_token_encrypted);
           const freshAccessToken = await refreshGoogleAccessToken(refreshToken);
 
+          // Skip YouTube thumbnail for Shorts while keeping thumbnail available for IG/FB
+          const ytThumbnailPath = shortVideo ? null : thumbnail?.path || null;
+
           youtubeScheduledResult = await uploadVideoToYouTube({
             accessToken: freshAccessToken,
             videoFilePath: video.path,
-            thumbnailFilePath: thumbnail?.path || null,
+            thumbnailFilePath: ytThumbnailPath,
             title: title.trim(),
             description: description || "",
             hashtags: parsedHashtags,
@@ -415,10 +450,12 @@ app.post(
           });
 
           videoUrl = youtubeScheduledResult.url;
-          thumbnailUrl = "";
+          if (supabaseScheduledPlatforms.length === 0) {
+            thumbnailUrl = "";
+          }
         }
 
-        // 2. Schedule Instagram and/or Facebook through Supabase Storage + 1-minute scheduler
+        // 2. Upload video and thumbnail (for IG & FB) to Supabase Storage for scheduled execution
         if (supabaseScheduledPlatforms.length > 0) {
           const uploadedVideo = await uploadFileToSupabaseStorage(video.path, "videos");
           videoUrl = uploadedVideo.publicUrl;
@@ -445,7 +482,7 @@ app.post(
 
       const postRecord = {
         id: crypto.randomUUID(),
-        user_id: req.user.id, // Always derived from verified Supabase token
+        user_id: req.user.id,
         title: title.trim(),
         description: description || "",
         hashtags: parsedHashtags,
@@ -454,6 +491,7 @@ app.post(
         video_url: videoUrl,
         thumbnail_name: thumbnail?.originalname || "",
         thumbnail_url: thumbnailUrl,
+        is_short: shortVideo,
         scheduled_at:
           postStatus === "Scheduled" && supabaseScheduledPlatforms.length > 0
             ? scheduledAt
@@ -461,13 +499,26 @@ app.post(
         status: storedStatus
       };
 
-      const { data, error } = await supabaseAdmin
+      // Insert post row; if is_short column is not yet migrated in DB, retry without is_short
+      let { data, error } = await supabaseAdmin
         .from("posts")
         .insert(postRecord)
         .select()
         .single();
 
+      if (error && String(error.message || "").includes("is_short")) {
+        const { is_short: _omitted, ...fallbackRecord } = postRecord;
+        const retryResult = await supabaseAdmin
+          .from("posts")
+          .insert(fallbackRecord)
+          .select()
+          .single();
+        data = retryResult.data;
+        error = retryResult.error;
+      }
+
       if (error) throw error;
+
       if (postStatus === "Draft") {
         keepLocalFiles = true;
       }
@@ -483,7 +534,7 @@ app.post(
         success: true,
         message: responseMessage,
         youtubeUrl: youtubeScheduledResult?.url || "",
-        post: formatPost(data)
+        post: formatPost({ ...data, is_short: shortVideo })
       });
     } catch (error) {
       console.error("Post creation error:", error);
@@ -493,14 +544,14 @@ app.post(
       });
     } finally {
       if (!keepLocalFiles) {
-      safeUnlink(video?.path);
-      safeUnlink(thumbnail?.path);
-    }
+        safeUnlink(video?.path);
+        safeUnlink(thumbnail?.path);
+      }
     }
   }
 );
 
-// Delete a post owned by the logged-in user and clean up local & Supabase media files
+// Delete a post owned by the authenticated user and clean up local/Supabase media files
 app.delete("/api/posts/:id", verifySupabaseUser, async (req, res) => {
   try {
     const { data: post, error: findError } = await supabaseAdmin
@@ -552,14 +603,13 @@ app.delete("/api/posts/:id", verifySupabaseUser, async (req, res) => {
 // INSTAGRAM CONNECTION ROUTES
 // ==========================================
 
-// Start Instagram Unified Login OAuth flow
+// Initiate Instagram OAuth flow with one-time CSRF state
 app.post("/api/social/instagram/connect", verifySupabaseUser, async (req, res) => {
   try {
     const userId = req.user.id;
     const state = generateOAuthState();
     const stateHash = hashOAuthState(state);
 
-    // Save short-lived CSRF state tied to the logged-in user
     const { error } = await supabaseAdmin.from("social_oauth_states").insert({
       state_hash: stateHash,
       user_id: userId,
@@ -580,7 +630,7 @@ app.post("/api/social/instagram/connect", verifySupabaseUser, async (req, res) =
   }
 });
 
-// Instagram OAuth callback — always returns to the frontend tool with clear status/reason
+// Handle Instagram OAuth callback and persist connected account
 app.get("/api/social/instagram/callback", async (req, res) => {
   try {
     const { code, state, error: oauthError, error_description: errorDescription } = req.query;
@@ -597,7 +647,6 @@ app.get("/api/social/instagram/callback", async (req, res) => {
 
     const stateHash = hashOAuthState(state);
 
-    // Consume the one-time OAuth state and verify it has not expired
     const { data: savedState, error: stateError } = await supabaseAdmin
       .from("social_oauth_states")
       .delete()
@@ -612,7 +661,6 @@ app.get("/api/social/instagram/callback", async (req, res) => {
       throw new Error("Invalid or expired Instagram connection request. Please try again.");
     }
 
-    // Exchange code for token and fetch assigned Instagram Professional account
     const tokenData = await exchangeInstagramCode(code);
     const instagramAccount = await getInstagramBusinessAccount(tokenData.access_token);
     const encryptedToken = encryptToken(tokenData.access_token);
@@ -621,7 +669,6 @@ app.get("/api/social/instagram/callback", async (req, res) => {
       ? new Date(Date.now() + tokenData.expires_in * 1000).toISOString()
       : null;
 
-    // Save or update the user's Instagram connection in Supabase
     const { error: saveError } = await supabaseAdmin
       .from("social_accounts")
       .upsert(
@@ -649,7 +696,6 @@ app.get("/api/social/instagram/callback", async (req, res) => {
   } catch (error) {
     console.error("Instagram callback error:", error);
 
-    // Detect missing Professional Instagram account specifically
     if (
       error.code === "NO_INSTAGRAM_ACCOUNT" ||
       (error.message || "").toLowerCase().includes("no assigned instagram account") ||
@@ -670,7 +716,7 @@ app.get("/api/social/instagram/callback", async (req, res) => {
   }
 });
 
-// Disconnect Instagram for the logged-in user
+// Disconnect Instagram account for current user
 app.delete("/api/social/instagram/disconnect", verifySupabaseUser, async (req, res) => {
   try {
     const { error } = await supabaseAdmin
@@ -698,6 +744,7 @@ app.delete("/api/social/instagram/disconnect", verifySupabaseUser, async (req, r
 // FACEBOOK PAGE CONNECTION ROUTES
 // ==========================================
 
+// Initiate Facebook OAuth flow
 app.post("/api/social/facebook/connect", verifySupabaseUser, async (req, res) => {
   try {
     const state = generateOAuthState();
@@ -723,6 +770,7 @@ app.post("/api/social/facebook/connect", verifySupabaseUser, async (req, res) =>
   }
 });
 
+// Handle Facebook OAuth callback and save Page access token
 app.get("/api/social/facebook/callback", async (req, res) => {
   try {
     const { code, state, error: oauthError, error_description: errorDescription } = req.query;
@@ -768,7 +816,7 @@ app.get("/api/social/facebook/callback", async (req, res) => {
           account_email: null,
           access_token_encrypted: encryptedPageToken,
           refresh_token_encrypted: null,
-          token_expires_at: null, // Page tokens derived from long-lived user tokens do not expire
+          token_expires_at: null,
           scopes: ["pages_show_list", "pages_read_engagement", "pages_manage_posts"],
           connected: true,
           updated_at: new Date().toISOString()
@@ -798,6 +846,7 @@ app.get("/api/social/facebook/callback", async (req, res) => {
   }
 });
 
+// Disconnect Facebook Page for current user
 app.delete("/api/social/facebook/disconnect", verifySupabaseUser, async (req, res) => {
   try {
     const { error } = await supabaseAdmin
@@ -825,7 +874,7 @@ app.delete("/api/social/facebook/disconnect", verifySupabaseUser, async (req, re
 // YOUTUBE CONNECTION ROUTES
 // ==========================================
 
-// Start YouTube OAuth flow
+// Initiate Google/YouTube OAuth flow
 app.post("/api/social/youtube/connect", verifySupabaseUser, async (req, res) => {
   try {
     const state = generateOAuthState();
@@ -852,7 +901,7 @@ app.post("/api/social/youtube/connect", verifySupabaseUser, async (req, res) => 
   }
 });
 
-// Google/YouTube OAuth callback — always returns to the frontend tool with clear status/reason
+// Handle Google/YouTube OAuth callback and save channel credentials
 app.get("/api/social/youtube/callback", async (req, res) => {
   try {
     const { code, state, error: googleError } = req.query;
@@ -873,7 +922,6 @@ app.get("/api/social/youtube/callback", async (req, res) => {
 
     const stateHash = hashOAuthState(String(state));
 
-    // Consume the one-time OAuth state
     const { data: stateRecord, error: stateError } = await supabaseAdmin
       .from("social_oauth_states")
       .delete()
@@ -889,12 +937,11 @@ app.get("/api/social/youtube/callback", async (req, res) => {
       });
     }
 
-    // Exchange code for tokens and fetch Google profile + YouTube channel
     const tokens = await exchangeGoogleCode(String(code));
     const googleUser = await getGoogleUser(tokens.access_token);
     const channel = await getYouTubeChannel(tokens.access_token);
 
-    // Preserve existing refresh token if Google didn't issue a new one
+    // Keep prior refresh token if Google omits refresh_token on re-auth
     let refreshToken = tokens.refresh_token || null;
     if (!refreshToken) {
       const { data: existingAccount } = await supabaseAdmin
@@ -968,6 +1015,7 @@ app.get("/api/social/youtube/callback", async (req, res) => {
 // GET LOGGED-IN USER'S SOCIAL ACCOUNTS
 // ==========================================
 
+// Return connected social account metadata (excluding encrypted tokens)
 app.get("/api/social/accounts", verifySupabaseUser, async (req, res) => {
   try {
     const { data, error } = await supabaseAdmin
@@ -996,6 +1044,7 @@ app.get("/api/social/accounts", verifySupabaseUser, async (req, res) => {
 // DISCONNECT YOUTUBE
 // ==========================================
 
+// Remove YouTube account connection for current user
 app.delete("/api/social/youtube/disconnect", verifySupabaseUser, async (req, res) => {
   try {
     const { error } = await supabaseAdmin
@@ -1023,6 +1072,7 @@ app.delete("/api/social/youtube/disconnect", verifySupabaseUser, async (req, res
 // REUSABLE PUBLISH HELPER (DIRECT + SCHEDULED)
 // ==========================================
 
+// Publish a post across target platforms with platform-specific thumbnail handling
 async function publishPostToPlatforms(post, userId, targetPlatforms = null) {
   const { data: accounts, error: accError } = await supabaseAdmin
     .from("social_accounts")
@@ -1037,15 +1087,32 @@ async function publishPostToPlatforms(post, userId, targetPlatforms = null) {
     ? rawPlatforms
     : JSON.parse(rawPlatforms || "[]");
 
+  const shortVideo = parseIsShortFlag(post.is_short ?? post.isShort);
   const videoFilePath = path.join(uploadsDir, getSafeFileName(post.video_url));
-  const thumbnailFilePath = post.thumbnail_url
+  const rawThumbnailFilePath = post.thumbnail_url
     ? path.join(uploadsDir, getSafeFileName(post.thumbnail_url))
     : null;
+
+  const publicBaseUrl = (
+    process.env.BACKEND_URL ||
+    process.env.PUBLIC_BACKEND_URL ||
+    ""
+  ).replace(/\/$/, "");
+
+  // Resolve public cover URL for Instagram and Facebook thumbnails
+  let coverUrl = "";
+  if (post.thumbnail_url) {
+    if (post.thumbnail_url.startsWith("https://")) {
+      coverUrl = post.thumbnail_url;
+    } else if (publicBaseUrl.startsWith("https://")) {
+      coverUrl = `${publicBaseUrl}${post.thumbnail_url.startsWith("/") ? "" : "/"}${post.thumbnail_url}`;
+    }
+  }
 
   const results = {};
   const errors = {};
 
-  // 1. Upload to YouTube
+  // 1. Upload to YouTube (skip custom thumbnail if video is a Short)
   if (platformsToPublish.includes("YouTube")) {
     try {
       const ytAccount = accounts?.find((a) => a.platform === "youtube");
@@ -1055,11 +1122,12 @@ async function publishPostToPlatforms(post, userId, targetPlatforms = null) {
 
       const refreshToken = decryptToken(ytAccount.refresh_token_encrypted);
       const freshAccessToken = await refreshGoogleAccessToken(refreshToken);
+      const ytThumbnailFilePath = shortVideo ? null : rawThumbnailFilePath;
 
       results.youtube = await uploadVideoToYouTube({
         accessToken: freshAccessToken,
         videoFilePath,
-        thumbnailFilePath,
+        thumbnailFilePath: ytThumbnailFilePath,
         title: post.title,
         description: post.description,
         hashtags: post.hashtags || []
@@ -1071,7 +1139,7 @@ async function publishPostToPlatforms(post, userId, targetPlatforms = null) {
     }
   }
 
-  // 2. Upload to Instagram
+  // 2. Upload to Instagram (always apply thumbnail/coverUrl when provided, including Shorts/Reels)
   if (platformsToPublish.includes("Instagram")) {
     try {
       const igAccount = accounts?.find((a) => a.platform === "instagram");
@@ -1081,26 +1149,12 @@ async function publishPostToPlatforms(post, userId, targetPlatforms = null) {
 
       const igAccessToken = decryptToken(igAccount.access_token_encrypted);
 
-      const publicBaseUrl = (
-        process.env.BACKEND_URL ||
-        process.env.PUBLIC_BACKEND_URL ||
-        ""
-      ).replace(/\/$/, "");
-
-      let coverUrl = "";
-      if (post.thumbnail_url) {
-        if (post.thumbnail_url.startsWith("https://")) {
-          coverUrl = post.thumbnail_url;
-        } else if (publicBaseUrl.startsWith("https://")) {
-          coverUrl = `${publicBaseUrl}${post.thumbnail_url.startsWith("/") ? "" : "/"}${post.thumbnail_url}`;
-        }
-      }
-
       results.instagram = await uploadVideoToInstagram({
         accessToken: igAccessToken,
         igAccountId: igAccount.account_id,
         videoFilePath,
         coverUrl,
+        thumbnailFilePath: rawThumbnailFilePath,
         title: post.title,
         description: post.description,
         hashtags: post.hashtags || []
@@ -1112,7 +1166,7 @@ async function publishPostToPlatforms(post, userId, targetPlatforms = null) {
     }
   }
 
-  // 3. Upload to Facebook Page
+  // 3. Upload to Facebook Page (always apply thumbnail/coverUrl when provided, including Shorts/Reels)
   if (platformsToPublish.includes("Facebook")) {
     try {
       const fbAccount = accounts?.find((a) => a.platform === "facebook");
@@ -1126,6 +1180,8 @@ async function publishPostToPlatforms(post, userId, targetPlatforms = null) {
         pageAccessToken: fbPageToken,
         pageId: fbAccount.account_id,
         videoFilePath,
+        thumbnailFilePath: rawThumbnailFilePath,
+        coverUrl,
         title: post.title,
         description: post.description,
         hashtags: post.hashtags || []
@@ -1164,7 +1220,7 @@ async function publishPostToPlatforms(post, userId, targetPlatforms = null) {
   };
 }
 
-// Upload a local file to Supabase Storage and return its public HTTPS URL
+// Upload a local video or thumbnail file to Supabase Storage and return public HTTPS URL
 async function uploadFileToSupabaseStorage(localFilePath, folder = "videos") {
   const fileBuffer = fs.readFileSync(localFilePath);
   const ext = path.extname(localFilePath) || ".mp4";
@@ -1192,7 +1248,7 @@ async function uploadFileToSupabaseStorage(localFilePath, folder = "videos") {
   return { publicUrl: data.publicUrl, storagePath };
 }
 
-// Delete a file from Supabase Storage after it has been published
+// Delete a file from Supabase Storage after publishing or post deletion
 async function deleteFromSupabaseStorage(publicUrl) {
   if (!publicUrl || !publicUrl.includes("/scheduled-videos/")) return;
   const storagePath = publicUrl.split("/scheduled-videos/")[1];
@@ -1201,7 +1257,7 @@ async function deleteFromSupabaseStorage(publicUrl) {
   await supabaseAdmin.storage.from("scheduled-videos").remove([storagePath]);
 }
 
-// Direct publish endpoint (supports both Draft local files and Scheduled Supabase files)
+// Direct publish endpoint for a saved post
 app.post("/api/posts/:id/publish", verifySupabaseUser, async (req, res) => {
   let tempVideoPath = null;
   let tempThumbPath = null;
@@ -1252,8 +1308,10 @@ app.post("/api/posts/:id/publish", verifySupabaseUser, async (req, res) => {
 // BACKGROUND SCHEDULER (CHECKS EVERY 60 SECONDS)
 // ==========================================
 
+// Guard flag preventing overlapping cron ticks in-process
 let schedulerRunning = false;
 
+// Claim and publish due scheduled posts from Supabase
 async function processScheduledPosts() {
   if (schedulerRunning) return;
   schedulerRunning = true;
@@ -1261,7 +1319,6 @@ async function processScheduledPosts() {
   try {
     const nowIso = new Date().toISOString();
 
-    // Find all Scheduled posts whose scheduled_at time has arrived (oldest first)
     const { data: duePosts, error } = await supabaseAdmin
       .from("posts")
       .select("*")
@@ -1272,7 +1329,7 @@ async function processScheduledPosts() {
     if (error || !duePosts?.length) return;
 
     for (const post of duePosts) {
-      // Atomically claim the post so it isn't picked up twice on the next tick or another instance
+      // Atomically transition post to "Publishing" so concurrent workers skip it
       const { data: claimedPost, error: claimError } = await supabaseAdmin
         .from("posts")
         .update({ status: "Publishing" })
@@ -1305,7 +1362,6 @@ async function processScheduledPosts() {
         const publishOutput = await publishPostToPlatforms(post, post.user_id, platforms);
         console.log(`Scheduled publish result (${post.id}):`, publishOutput.message, publishOutput.errors);
 
-        // Delete video & thumbnail from Supabase Storage after publishing
         await deleteFromSupabaseStorage(post.video_url);
         await deleteFromSupabaseStorage(post.thumbnail_url);
       } catch (err) {
@@ -1326,13 +1382,14 @@ async function processScheduledPosts() {
   }
 }
 
-// Start the scheduler right before app.listen(...)
+// Poll every 60 seconds for scheduled posts
 setInterval(processScheduledPosts, 60 * 1000);
 
 // ==========================================
 // GLOBAL ERROR HANDLER
 // ==========================================
 
+// Handle Multer upload errors and general Express errors cleanly
 app.use((error, req, res, next) => {
   console.error("Backend error:", error);
 
@@ -1356,6 +1413,7 @@ app.use((error, req, res, next) => {
 // START SERVER
 // ==========================================
 
+// Start HTTP listener and run an immediate scheduled-post check on boot
 app.listen(PORT, () => {
   console.log("--------------------------------");
   console.log("ClipStoreel Backend Started");

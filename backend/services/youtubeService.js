@@ -1,24 +1,29 @@
+// Node built-in cryptography, environment loader, and file system modules
 import crypto from "crypto";
 import "dotenv/config";
 import fs from "fs";
 
+// Google OAuth 2.0 authorization and token endpoints
 const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 
+// 32-byte AES-256-GCM key loaded from environment hex string
 const encryptionKey = Buffer.from(
   process.env.TOKEN_ENCRYPTION_KEY || "",
   "hex"
 );
 
+// Generate a random 64-character hex CSRF state token for OAuth requests
 export function generateOAuthState() {
   return crypto.randomBytes(32).toString("hex");
 }
 
+// Compute SHA-256 hash of OAuth state so raw state values are not stored in plain text
 export function hashOAuthState(state) {
   return crypto.createHash("sha256").update(state).digest("hex");
 }
 
-// 1. Build Google login URL with ONLY YouTube permissions (no personal profile/email asked)
+// Build Google OAuth consent URL with YouTube upload/read scopes and optional account hint
 export function createYouTubeAuthUrl(state, mode = "quick", loginHint = "") {
   const params = new URLSearchParams({
     client_id: process.env.GOOGLE_CLIENT_ID,
@@ -30,19 +35,20 @@ export function createYouTubeAuthUrl(state, mode = "quick", loginHint = "") {
       "https://www.googleapis.com/auth/youtube.readonly",
       "https://www.googleapis.com/auth/userinfo.email"
     ].join(" "),
-    prompt: mode === "credentials" ? "select_account consent" : "consent",
+    // Always force account + Brand Account channel selection
+    prompt: "select_account consent",
     state
   });
 
-  // Pre-fill the user's chosen email on Google's sign-in screen
+  // Pre-fill account email when provided
   if (loginHint) {
     params.set("login_hint", loginHint);
   }
 
-  return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+  return `${GOOGLE_AUTH_URL}?${params.toString()}`;
 }
 
-// 2. Trade the temporary Google code for access + refresh tokens
+// Exchange temporary Google authorization code for access and refresh tokens
 export async function exchangeGoogleCode(code) {
   const response = await fetch(GOOGLE_TOKEN_URL, {
     method: "POST",
@@ -67,7 +73,7 @@ export async function exchangeGoogleCode(code) {
   return data;
 }
 
-// 3. Encrypt tokens before saving to Supabase
+// Encrypt a plain-text OAuth token using AES-256-GCM before saving to Supabase
 export function encryptToken(token) {
   if (!token) return null;
 
@@ -75,6 +81,7 @@ export function encryptToken(token) {
     throw new Error("Invalid token encryption key.");
   }
 
+  // Fresh 12-byte initialization vector per encryption
   const iv = crypto.randomBytes(12);
 
   const cipher = crypto.createCipheriv(
@@ -88,6 +95,7 @@ export function encryptToken(token) {
     cipher.final()
   ]);
 
+  // Format: ivHex:authTagHex:encryptedHex
   return [
     iv.toString("hex"),
     cipher.getAuthTag().toString("hex"),
@@ -95,12 +103,12 @@ export function encryptToken(token) {
   ].join(":");
 }
 
-// 4. Kept compatible with server.js without forcing extra email/profile permissions
+// Placeholder profile helper kept for compatibility with server.js callback flow
 export async function getGoogleUser() {
   return { email: null };
 }
 
-// 5. Fetch the user's YouTube channel name and ID
+// Fetch the authenticated user's primary YouTube channel ID, title, and thumbnail
 export async function getYouTubeChannel(accessToken) {
   const response = await fetch(
     "https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true",
@@ -122,6 +130,7 @@ export async function getYouTubeChannel(accessToken) {
 
   const channel = data.items?.[0];
 
+  // Throw explicit error code so server.js can show the "No YouTube Channel Found" popup
   if (!channel || !channel.id) {
     const err = new Error("There is no YouTube channel on this Google account.");
     err.code = "NO_YOUTUBE_CHANNEL";
@@ -135,7 +144,7 @@ export async function getYouTubeChannel(accessToken) {
   };
 }
 
-// 6. Unlock (decrypt) the saved token from Supabase
+// Decrypt an AES-256-GCM encrypted token string retrieved from Supabase
 export function decryptToken(encryptedText) {
   if (!encryptedText) return null;
 
@@ -155,7 +164,7 @@ export function decryptToken(encryptedText) {
   return decrypted.toString("utf8");
 }
 
-// 7. Get a fresh YouTube access token (Google tokens expire every 1 hour)
+// Refresh an expired Google access token using the stored refresh token
 export async function refreshGoogleAccessToken(refreshToken) {
   const response = await fetch(GOOGLE_TOKEN_URL, {
     method: "POST",
@@ -176,7 +185,7 @@ export async function refreshGoogleAccessToken(refreshToken) {
   return data.access_token;
 }
 
-// 8. Upload the video file (and optional thumbnail) directly or schedule it for YouTube Studio
+// Upload or schedule a video on YouTube; skips custom thumbnail when isShort is true
 export async function uploadVideoToYouTube({
   accessToken,
   videoFilePath,
@@ -184,8 +193,10 @@ export async function uploadVideoToYouTube({
   title,
   description,
   hashtags = [],
-  publishAt = null
+  publishAt = null,
+  isShort = false
 }) {
+  // Combine description and space-separated hashtags
   const fullDescription = [description, hashtags.join(" ")]
     .filter(Boolean)
     .join("\n\n");
@@ -196,11 +207,11 @@ export async function uploadVideoToYouTube({
     !Number.isNaN(scheduledDate.getTime()) &&
     scheduledDate > new Date();
 
+  // YouTube requires private privacyStatus when scheduling a future publishAt timestamp
   const status = {
     privacyStatus: isScheduledFuture ? "private" : "public"
   };
 
-  // YouTube requires privacyStatus "private" when scheduling a future publishAt time
   if (isScheduledFuture) {
     status.publishAt = scheduledDate.toISOString();
   }
@@ -214,6 +225,7 @@ export async function uploadVideoToYouTube({
     status
   };
 
+  // Build multipart request body with JSON metadata and video binary blob
   const form = new FormData();
   form.append(
     "metadata",
@@ -235,8 +247,12 @@ export async function uploadVideoToYouTube({
     throw new Error(data.error?.message || "YouTube video upload failed.");
   }
 
-  // Upload custom thumbnail if provided (optional — never fails the video upload)
-  if (thumbnailFilePath && fs.existsSync(thumbnailFilePath)) {
+  // Apply custom thumbnail only for non-Short videos when a thumbnail file exists
+  if (isShort) {
+    console.log(
+      `YouTube thumbnail skipped for Short video ${data.id} (still applies to Instagram & Facebook).`
+    );
+  } else if (thumbnailFilePath && fs.existsSync(thumbnailFilePath)) {
     try {
       const lowerPath = thumbnailFilePath.toLowerCase();
       const contentType = lowerPath.endsWith(".png")
@@ -266,6 +282,7 @@ export async function uploadVideoToYouTube({
         console.log(`YouTube thumbnail applied for video ${data.id}`);
       }
     } catch (thumbErr) {
+      // Non-fatal fallback so video upload never fails due to thumbnail issues
       console.warn("YouTube thumbnail upload skipped:", thumbErr.message);
     }
   }

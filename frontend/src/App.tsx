@@ -1,10 +1,16 @@
+// Core React hooks for component state, lifecycle side effects, and memoized callbacks
 import { useCallback, useEffect, useState } from "react";
+// Supabase authentication session type
 import type { Session } from "@supabase/supabase-js";
+// Configured Supabase client instance
 import { supabase } from "./lib/supabase";
 
+// Persistent shell components and reusable stage popup modal
 import Sidebar from "./components/Sidebar";
 import Header from "./components/Header";
+import StatusModal from "./components/StatusModal";
 
+// Application route / view pages
 import Auth from "./pages/Auth";
 import Dashboard from "./pages/Dashboard";
 import CreatePost from "./pages/CreatePost";
@@ -16,11 +22,12 @@ import ScheduledPosts from "./pages/ScheduledPosts";
 import PublishedPosts from "./pages/PublishedPosts";
 import SocialAccounts from "./pages/SocialAccounts";
 
+// Backend API helpers and TypeScript domain models
 import { getPosts, createPost, getSocialAccounts } from "./services/api";
 import type { ContentPost } from "./types/content";
 import type { SocialAccount } from "./services/api";
 
-// Structure for the global OAuth status/error popup modal
+// Shape for the global OAuth status, warning, or error popup modal
 export interface OAuthPopupState {
   title: string;
   message: string;
@@ -28,27 +35,31 @@ export interface OAuthPopupState {
   actionUrl?: string;
 }
 
+// Root application component managing auth, navigation, workspace data, and stage popups
 export default function App() {
-  // Supabase authentication session state
+  // Active Supabase user session (null when logged out)
   const [session, setSession] = useState<Session | null>(null);
+  // True while verifying initial session state from Supabase
   const [authChecking, setAuthChecking] = useState(true);
 
-  // Active page navigation (defaults to Social Accounts until at least one platform is connected)
+  // Active navigation route; defaults to "Social Accounts" until an account is connected
   const [activePage, setActivePage] = useState("Social Accounts");
 
-  // Workspace data: user's saved posts and connected YouTube/Instagram/Facebook accounts
+  // Workspace collections: user's posts and connected YouTube/Instagram/Facebook accounts
   const [posts, setPosts] = useState<ContentPost[]>([]);
   const [socialAccounts, setSocialAccounts] = useState<SocialAccount[]>([]);
+  // True while loading initial workspace data after sign-in
   const [loading, setLoading] = useState(true);
+  // Top-level workspace error banner message
   const [error, setError] = useState("");
 
-  // Global modal for OAuth errors or missing YouTube channel / Instagram account / Facebook Page
+  // State for the OAuth feedback modal (missing channel/page or connection error)
   const [oauthPopup, setOauthPopup] = useState<OAuthPopupState | null>(null);
 
-  // Holds the current video draft when navigating from Create Post -> Schedule Post
+  // Temporary draft payload carried from Create Post into Schedule Post
   const [scheduleDraft, setScheduleDraft] = useState<ScheduleDraft | null>(null);
 
-  // 1. Check initial Supabase login session and subscribe to login/logout changes
+  // 1. Hydrate initial Supabase session and subscribe to sign-in / sign-out / token-refresh events
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
       setSession(data.session);
@@ -61,10 +72,11 @@ export default function App() {
       setSession(newSession);
     });
 
+    // Clean up auth listener when App unmounts
     return () => subscription.unsubscribe();
   }, []);
 
-  // Reload connected social accounts from the backend and update shared state
+  // Fetch latest connected social accounts from the backend API and sync state
   const refreshAccounts = useCallback(async () => {
     try {
       const updated = await getSocialAccounts();
@@ -75,10 +87,10 @@ export default function App() {
     }
   }, []);
 
-  // Central handler for all OAuth callback outcomes (from popup postMessage OR URL query params)
+  // Process OAuth callback status codes from either popup postMessage or full-page query params
   const handleOAuthOutcome = useCallback(
     async (socialConnection: string, reason = "") => {
-      // Connected successfully -> refresh accounts and jump directly to Create Post
+      // Any platform connected successfully -> refresh accounts, clear popup, go to Create Post
       if (
         socialConnection === "instagram_success" ||
         socialConnection === "youtube_success" ||
@@ -90,7 +102,7 @@ export default function App() {
         return;
       }
 
-      // Google account has no YouTube channel
+      // Google login succeeded, but no YouTube channel exists on the account
       if (socialConnection === "youtube_no_channel") {
         setOauthPopup({
           title: "No YouTube Channel Found",
@@ -103,7 +115,7 @@ export default function App() {
         return;
       }
 
-      // Instagram login has no Professional (Business or Creator) account
+      // Instagram login succeeded, but account is not a Professional Business/Creator account
       if (socialConnection === "instagram_no_account") {
         setOauthPopup({
           title: "No Instagram Professional Account Found",
@@ -114,7 +126,7 @@ export default function App() {
         return;
       }
 
-      // Facebook login has no managed Facebook Page
+      // Facebook login succeeded, but user has no managed Facebook Page
       if (socialConnection === "facebook_no_page") {
         setOauthPopup({
           title: "No Facebook Page Found",
@@ -127,7 +139,7 @@ export default function App() {
         return;
       }
 
-      // General Instagram OAuth error or cancelled flow
+      // Instagram OAuth failed or was cancelled by the user
       if (socialConnection === "instagram_error") {
         setOauthPopup({
           title: "Instagram Connection Issue",
@@ -138,7 +150,7 @@ export default function App() {
         return;
       }
 
-      // General Facebook OAuth error or cancelled flow
+      // Facebook OAuth failed or was cancelled by the user
       if (socialConnection === "facebook_error") {
         setOauthPopup({
           title: "Facebook Connection Issue",
@@ -149,7 +161,7 @@ export default function App() {
         return;
       }
 
-      // General YouTube OAuth error or cancelled flow
+      // YouTube OAuth failed or was cancelled by the user
       if (socialConnection === "youtube_error") {
         setOauthPopup({
           title: "YouTube Connection Issue",
@@ -162,7 +174,7 @@ export default function App() {
     [refreshAccounts]
   );
 
-  // 2. Listen for OAuth results sent from popup windows via window.postMessage
+  // 2. Listen for postMessage events dispatched by OAuth popup windows back to the main app
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (event.data?.type === "OAUTH_RESULT" && event.data?.socialConnection) {
@@ -177,12 +189,14 @@ export default function App() {
     return () => window.removeEventListener("message", onMessage);
   }, [handleOAuthOutcome]);
 
-  // 3. After login, load user's posts and connected accounts, and process any OAuth redirect params
+  // Extract stable user ID so workspace effect only re-runs when the authenticated user changes
   const userId = session?.user?.id;
 
+  // 3. Load posts and connected accounts after login, and handle redirect-based OAuth callbacks
   useEffect(() => {
     if (!userId) return;
 
+    // Guard flag to prevent state updates after unmount
     let mounted = true;
 
     async function loadUserWorkspace() {
@@ -190,6 +204,7 @@ export default function App() {
         setLoading(true);
         setError("");
 
+        // Fetch user posts and social account connections in parallel
         const [postsData, accountsData] = await Promise.all([
           getPosts(),
           getSocialAccounts()
@@ -200,19 +215,19 @@ export default function App() {
         setPosts(postsData);
         setSocialAccounts(accountsData);
 
-        // Check if the user just returned from a full-page OAuth redirect
+        // Inspect URL query string in case OAuth redirected the full browser window
         const params = new URLSearchParams(window.location.search);
         const oauthStatus = params.get("social_connection") || "";
         const oauthReason = params.get("reason") || "";
 
         if (oauthStatus) {
-          // Remove OAuth query params so a manual refresh doesn't re-trigger the modal
+          // Strip OAuth query parameters so refreshing the page does not re-open the modal
           window.history.replaceState({}, "", window.location.pathname);
           await handleOAuthOutcome(oauthStatus, oauthReason);
           return;
         }
 
-        // Route directly to Create Post if any account is connected; otherwise stay on Social Accounts
+        // Open Create Post when at least one social account is connected; otherwise guide to Social Accounts
         const hasConnected = accountsData.some((acc) => acc.connected);
         setActivePage(hasConnected ? "Create Post" : "Social Accounts");
       } catch (err) {
@@ -234,7 +249,7 @@ export default function App() {
     };
   }, [userId, handleOAuthOutcome]);
 
-  // Navigate between pages and refresh connected accounts when entering account-dependent pages
+  // Switch active page and refresh connected accounts when visiting account-aware views
   async function handleNavigate(page: string) {
     setActivePage(page);
     if (page === "Create Post" || page === "Social Accounts") {
@@ -242,7 +257,7 @@ export default function App() {
     }
   }
 
-  // Sign out and reset all local workspace state
+  // Sign out of Supabase and reset all local workspace state
   async function handleLogout() {
     await supabase.auth.signOut();
     setPosts([]);
@@ -254,7 +269,7 @@ export default function App() {
     setActivePage("Social Accounts");
   }
 
-  // Save a newly created post and prepend it to local state
+  // Submit new post FormData to backend, prepend created post to state, and return to Dashboard
   async function handleSave(formData: FormData) {
     try {
       const newPost = await createPost(formData);
@@ -265,7 +280,7 @@ export default function App() {
     }
   }
 
-  // Render the active page based on navigation state
+  // Render the view matching the currently selected navigation item
   function renderPage() {
     switch (activePage) {
       case "Dashboard":
@@ -339,18 +354,19 @@ export default function App() {
     }
   }
 
-  // Wait for initial Supabase session check before rendering
+  // Block rendering until initial Supabase session lookup completes
   if (authChecking) {
     return <div className="loading-state">Checking login session...</div>;
   }
 
-  // Show Login / Signup page if user is not authenticated
+  // Display authentication screen when no active session exists
   if (!session) {
     return <Auth onLogin={() => {}} />;
   }
 
   return (
     <div className="app-layout">
+      {/* Persistent left sidebar with navigation and account info */}
       <Sidebar
         activePage={activePage}
         setActivePage={handleNavigate}
@@ -358,6 +374,7 @@ export default function App() {
         onLogout={handleLogout}
       />
 
+      {/* Main workspace area containing top header and active page view */}
       <main className="main-content">
         <Header
           title={activePage}
@@ -368,94 +385,36 @@ export default function App() {
           <div className="loading-state">Loading your workspace...</div>
         ) : (
           <>
+            {/* Global error banner with page reload option */}
             {error && (
               <div className="global-error">
                 {error}
                 <button onClick={() => window.location.reload()}>Retry</button>
               </div>
             )}
+            {/* Active route view */}
             {renderPage()}
           </>
         )}
       </main>
 
-      {/* Global OAuth Status / Error Popup Modal */}
-      {oauthPopup && (
-        <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            backgroundColor: "rgba(0, 0, 0, 0.55)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            zIndex: 9999,
-            padding: "16px"
-          }}
-        >
-          <div
-            style={{
-              backgroundColor: "#ffffff",
-              color: "#111827",
-              borderRadius: "12px",
-              maxWidth: "440px",
-              width: "100%",
-              padding: "24px",
-              boxShadow: "0 20px 40px rgba(0, 0, 0, 0.25)"
-            }}
-          >
-            <h3 style={{ margin: "0 0 10px 0", fontSize: "18px", fontWeight: 600 }}>
-              {oauthPopup.title}
-            </h3>
-            <p
-              style={{
-                margin: "0 0 20px 0",
-                fontSize: "14px",
-                lineHeight: 1.5,
-                color: "#4b5563"
-              }}
-            >
-              {oauthPopup.message}
-            </p>
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
-              {oauthPopup.actionUrl && oauthPopup.actionLabel && (
-                <a
-                  href={oauthPopup.actionUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  style={{
-                    backgroundColor: "#2563eb",
-                    color: "#ffffff",
-                    padding: "8px 14px",
-                    borderRadius: "8px",
-                    fontSize: "14px",
-                    fontWeight: 500,
-                    textDecoration: "none"
-                  }}
-                >
-                  {oauthPopup.actionLabel}
-                </a>
-              )}
-              <button
-                type="button"
-                onClick={() => setOauthPopup(null)}
-                style={{
-                  backgroundColor: "#e5e7eb",
-                  color: "#111827",
-                  border: "none",
-                  padding: "8px 16px",
-                  borderRadius: "8px",
-                  fontSize: "14px",
-                  fontWeight: 500,
-                  cursor: "pointer"
-                }}
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Reusable Stage Popup Modal for OAuth status & account guidance */}
+      <StatusModal
+        open={Boolean(oauthPopup)}
+        variant="warning"
+        stageLabel="Account Connection"
+        title={oauthPopup?.title || ""}
+        message={oauthPopup?.message || ""}
+        primaryAction={
+          oauthPopup?.actionUrl && oauthPopup?.actionLabel
+            ? {
+                label: oauthPopup.actionLabel,
+                href: oauthPopup.actionUrl
+              }
+            : undefined
+        }
+        onClose={() => setOauthPopup(null)}
+      />
     </div>
   );
 }

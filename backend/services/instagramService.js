@@ -1,21 +1,23 @@
+// Node environment loader, file system stream/buffer access, and DNS resolution helper
 import "dotenv/config";
 import fs from "node:fs";
 import dns from "node:dns";
 
-// Force IPv4 resolution first to prevent Node fetch timeouts on Meta Graph endpoints
+// Prefer IPv4 first to avoid IPv6 connection stalls on Meta Graph endpoints
 dns.setDefaultResultOrder("ipv4first");
 
+// Meta Graph API version and base URL
 const GRAPH_VERSION = process.env.META_GRAPH_VERSION || "v27.0";
 const GRAPH_URL = `https://graph.facebook.com/${GRAPH_VERSION}`;
 
-// Helper to safely read required environment variables
+// Read required environment variables and throw a clear error if missing
 function getEnv(primary, fallback) {
   const value = process.env[primary] || (fallback ? process.env[fallback] : "");
   if (!value) throw new Error(`Missing ${primary} in backend .env`);
   return value;
 }
 
-// Helper to format Meta API errors cleanly and log the full response for debugging
+// Log raw Meta Graph response and build a concise error message with code/subcode
 function formatMetaError(step, data) {
   const err = data?.error || {};
   console.error(`Instagram [${step}] full Meta response:`, JSON.stringify(data));
@@ -28,6 +30,28 @@ function formatMetaError(step, data) {
   return `${step}: ${parts.join(" | ")}`;
 }
 
+// Resolve a public HTTPS cover URL from either coverUrl or thumbnailFilePath
+function resolveInstagramCoverUrl(coverUrl, thumbnailFilePath) {
+  if (coverUrl && coverUrl.startsWith("https://")) {
+    return coverUrl;
+  }
+
+  const baseUrl = (
+    process.env.BACKEND_URL ||
+    process.env.PUBLIC_BACKEND_URL ||
+    ""
+  ).replace(/\/$/, "");
+
+  if (baseUrl.startsWith("https://") && thumbnailFilePath) {
+    const fileName = thumbnailFilePath.split(/[/\\]/).pop();
+    if (fileName) {
+      return `${baseUrl}/uploads/${fileName}`;
+    }
+  }
+
+  return "";
+}
+
 // 1. Build the Meta Unified Login URL (Instagram Login Compatible via config_id)
 export function createInstagramAuthUrl(state, mode = "quick") {
   const params = new URLSearchParams({
@@ -37,7 +61,7 @@ export function createInstagramAuthUrl(state, mode = "quick") {
     response_type: "code",
     override_default_response_type: "true",
     display: "popup",
-    // "credentials" forces Meta to prompt for password re-authentication
+    // "credentials" forces password re-authentication; "quick" re-requests permissions
     auth_type: mode === "credentials" ? "reauthenticate" : "rerequest",
     state
   });
@@ -82,7 +106,7 @@ export async function getInstagramBusinessAccount(accessToken) {
 
   const account = data.data?.[0];
 
-  // Throw a tagged error so the callback & frontend can show a clear "No Account" popup
+  // Tagged error lets server.js/App.tsx render the specific "No Account" popup
   if (!account) {
     const err = new Error(
       "No Professional (Business or Creator) Instagram account was found. Switch your Instagram account to Professional and try again."
@@ -97,12 +121,13 @@ export async function getInstagramBusinessAccount(accessToken) {
   };
 }
 
-// 4. Multi-user Instagram Reel upload using direct binary resumable upload + optional cover
+// 4. Upload a Reel to Instagram via resumable upload and attach cover_url when available
 export async function uploadVideoToInstagram({
   accessToken,
   igAccountId,
   videoFilePath,
   coverUrl,
+  thumbnailFilePath = null,
   title,
   description,
   hashtags = []
@@ -115,7 +140,7 @@ export async function uploadVideoToInstagram({
     throw new Error(`Video file not found on disk: ${videoFilePath}`);
   }
 
-  // Combine title, description, and hashtags into a single Reel caption
+  // Combine title, description, and hashtags into the Reel caption
   const caption = [title, description, hashtags.join(" ")]
     .filter(Boolean)
     .join("\n\n");
@@ -127,12 +152,13 @@ export async function uploadVideoToInstagram({
     access_token: accessToken
   };
 
-  // Attach custom cover thumbnail if a public HTTPS URL is provided
-  if (coverUrl && coverUrl.startsWith("https://")) {
-    containerParams.cover_url = coverUrl;
+  // Apply custom cover thumbnail for Instagram Reels (including vertical/Short videos)
+  const resolvedCover = resolveInstagramCoverUrl(coverUrl, thumbnailFilePath);
+  if (resolvedCover) {
+    containerParams.cover_url = resolvedCover;
   }
 
-  // Step A: Initialize the resumable Reel upload container
+  // Step A: Create resumable Reel container on Instagram Graph API
   const createRes = await fetch(`${GRAPH_URL}/${igAccountId}/media`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -149,7 +175,7 @@ export async function uploadVideoToInstagram({
     createData.uri ||
     `https://rupload.facebook.com/ig-api-upload/${GRAPH_VERSION}/${creationId}`;
 
-  // Step B: Upload the MP4 binary directly from disk to Meta's upload server
+  // Step B: Stream/send MP4 binary payload directly to Meta's upload server
   const fileBuffer = fs.readFileSync(videoFilePath);
   const uploadRes = await fetch(uploadUri, {
     method: "POST",
@@ -166,7 +192,7 @@ export async function uploadVideoToInstagram({
     throw new Error(formatMetaError("binary_upload", uploadData));
   }
 
-  // Step C: Poll Meta until video processing reaches FINISHED (up to 100 seconds)
+  // Step C: Poll container processing status until FINISHED (up to 100 seconds)
   let finished = false;
   for (let i = 0; i < 20; i++) {
     await new Promise((r) => setTimeout(r, 5000));
@@ -191,7 +217,7 @@ export async function uploadVideoToInstagram({
     throw new Error("Instagram is still processing the video. Please try a smaller MP4.");
   }
 
-  // Step D: Publish the processed Reel to the user's Instagram account
+  // Step D: Publish processed Reel container to the connected Instagram account
   const publishRes = await fetch(`${GRAPH_URL}/${igAccountId}/media_publish`, {
     method: "POST",
     headers: {
